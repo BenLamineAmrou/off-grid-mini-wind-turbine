@@ -1,0 +1,584 @@
+% Part 2 -- Sizing. Compile with pdflatex (twice, for the table of contents).
+\documentclass[11pt,a4paper]{article}
+\input{preamble}
+
+\begin{document}
+\reporttitle{Part 2 -- Sizing}
+\tableofcontents
+\clearpage
+
+% =====================================================================
+\section{Calculation sequence}
+% =====================================================================
+The design report fixed the components and the reasons for each choice. This report
+calculates their ratings: size, power, voltage and current. The calculations follow the
+same order as the design, and each result feeds the next step. The last section gathers
+the parameters used in the simulations.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm]
+  \node[blk] (a) {Load\\\SI{3650}{kWh/yr}};
+  \node[blk,right=of a] (b) {Energy at the\\generator};
+  \node[blk,right=of b] (c) {Rotor\\$A$, $D$, $\Omega$, $T$};
+  \node[blk,right=of c] (d) {Annual\\production};
+  \node[blk,below=8mm of d] (e) {Generator\\$f$, $E$, $I$, $\eta$};
+  \node[blk,left=of e] (f) {Rectifier\\and DC-DC};
+  \node[blk,left=of f] (g) {Battery, inverter\\and dump load};
+  \node[blk,left=of g] (h) {Simulation\\parameters};
+  \draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e);
+  \draw[arr] (e)--(f); \draw[arr] (f)--(g); \draw[arr] (g)--(h);
+\end{tikzpicture}
+\caption{Order of the calculations.}\label{fig:seq}
+\end{figure}
+
+All energies are compared at the \textbf{generator terminals}: energy used in the house is
+divided by the efficiency of the chain downstream of the generator before it is compared
+with the production.
+
+% =====================================================================
+\section{Input data}
+% =====================================================================
+\paragraph{Air density.} Wind power is proportional to it.
+\begin{equation}
+  \rho = \frac{P}{R_\text{air}T} = \frac{99\,900}{287.05\times291.65} \approx \SI{1.19}{kg/m^3}
+  \quad\Rightarrow\quad \rho = \SI{1.2}{kg/m^3}
+\end{equation}
+with $P \approx \SI{99.9}{kPa}$ at \SI{120}{m} altitude and $T = \SI{291.65}{K}$ (\SI{18.5}{\celsius}).
+
+\paragraph{Rayleigh scale parameter.} The Rayleigh distribution depends on the mean speed only.
+\begin{equation}
+  c = \frac{2\bar v}{\sqrt\pi} = \frac{2\times6}{\sqrt\pi} \approx \SI{6.77}{m/s}
+\end{equation}
+
+\begin{table}[H]\centering
+\caption{Input data.}\label{tab:input}
+\begin{tabularx}{0.95\textwidth}{lY}
+\toprule
+Air density & \SI{1.2}{kg/m^3}\\
+Mean wind at \SI{20}{m} & \SI{6}{m/s} (sensitivity: 5 and \SI{7}{m/s}); Rayleigh, $c = \SI{6.77}{m/s}$\\
+Load & \SI{10}{kWh/day}, i.e.\ \SI{3650}{kWh/yr}; peak \SI{2.5}{kW}\\
+Efficiencies & generator 0.92; rectifier 0.97; DC-DC 0.97; battery 0.95; inverter 0.94\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Energy to produce}
+% =====================================================================
+\paragraph{Energy at the generator terminals.} The efficiency downstream of the generator
+is $0.97\times0.97\times0.95\times0.94 \approx 0.84$. This is conservative, since only the
+stored part goes through the battery.
+\begin{equation}
+  E_\text{gen} = \frac{E_\text{load}}{\eta_\text{down}} = \frac{3650}{0.84} \approx \SI{4340}{kWh/yr}
+\end{equation}
+
+\paragraph{Dump load allowance.} Part of the production is burnt in the dump load when the
+battery is full. An allowance of 10\,\% is taken:
+\begin{equation}
+  E_\text{gen,needed} = \frac{4340}{0.9} \approx \SI{4830}{kWh/yr}, \qquad
+  \bar P_\text{gen} = \frac{4830}{8760} \approx \SI{0.55}{kW}
+\end{equation}
+
+% =====================================================================
+\section{Turbine sizing}
+% =====================================================================
+\subsection{Rotor diameter}
+
+The target is \SI{3}{kW} electrical at $v_n = \SI{11}{m/s}$. The electrical power per square
+metre of rotor gives the area needed:
+\begin{equation}
+  \frac{P_e}{A} = \tfrac12\,\rho\,v_n^3\,C_p\,\eta_g
+  = \underbrace{0.5\times1.2\times11^3}_{\approx\SI{799}{W/m^2}}\times0.40\times0.92 \approx \SI{294}{W/m^2}
+\end{equation}
+\begin{equation}
+  A = \frac{3000}{294} \approx \SI{10.2}{m^2}, \qquad
+  D = \sqrt{\frac{4A}{\pi}} \approx \SI{3.6}{m}, \qquad R = \SI{1.8}{m}
+\end{equation}
+Check: with a capacity factor of 21\,\%, typical for a small turbine, a mean power of
+\SI{0.55}{kW} corresponds to a rated power of $0.55/0.21 \approx \SI{2.6}{kW}$, consistent
+with the \SI{3}{kW} chosen.
+
+\subsection{Rotor speed and torque}
+
+These two values define the direct-drive generator.
+\begin{equation}
+  \Omega = \frac{\lambda v}{R} = \frac{6\times11}{1.8} \approx \SI{36.7}{rad/s}
+  \quad\Rightarrow\quad n = \frac{60\,\Omega}{2\pi} \approx \SI{350}{rpm}
+\end{equation}
+\begin{equation}
+  P_\text{mech} = \frac{3000}{0.92} \approx \SI{3.26}{kW}, \qquad
+  T = \frac{P_\text{mech}}{\Omega} = \frac{3260}{36.7} \approx \SI{89}{N.m}
+\end{equation}
+At \SI{3}{m/s}, $\Omega = \SI{10}{rad/s}$, about \SI{95}{rpm}: the rotor turns between 95
+and \SI{350}{rpm}.
+
+\subsection{Thrust and tower}
+
+The rotor thrust sizes the tower:
+\begin{equation}
+  F = \tfrac12\,\rho\,A\,v^2\,C_T \qquad\text{and}\qquad M_\text{base} = F\times h
+\end{equation}
+with $C_T \approx 0.8$ the thrust coefficient and $h = \SI{20}{m}$ the tower height.
+\begin{itemize}
+  \item At the rated point (\SI{11}{m/s}): $F \approx \SI{590}{N}$ and $M_\text{base} \approx \SI{11.8}{kN.m}$.
+  \item At cut-out (\SI{25}{m/s}), keeping the same $C_T$ for safety: $F \approx \SI{3.1}{kN}$
+        and $M_\text{base} \approx \SI{61}{kN.m}$.
+\end{itemize}
+That moment is too high for a light free-standing mast, so a \textbf{guyed tubular steel
+tower} (four guy wires) is used, with the guys taking the horizontal load. The foundation
+and anchors will depend on the soil.
+
+\subsection{Power curve}
+
+Between 3 and \SI{11}{m/s} the power follows the cube of the wind speed:
+\begin{equation}
+  P(v) = \tfrac12\,\rho\,A\,C_p\,\eta_g\,v^3 \approx 2.25\,v^3 \;\text{(W)}
+\end{equation}
+It is held at \SI{3}{kW} from 11 to \SI{25}{m/s} (furling) and is zero above (shutdown).
+
+\fig{fig_power_curve.pdf}{0.7}{Turbine power curve.}{fig:pcurve}
+
+\subsection{Annual production}
+
+The production depends on the whole wind distribution:
+\begin{equation}
+  \bar P = \int_0^\infty P(v)\,f(v)\,\mathrm{d}v, \qquad E_\text{yr} = 8760\times\bar P
+\end{equation}
+For $\bar v = \SI{6}{m/s}$, the integral gives $\bar P = \SI{783}{W}$, i.e.\
+\SI{6858}{kWh/yr}. With an overall correction factor of 0.8 (turbulence, yaw
+misalignment, availability):
+\begin{equation}
+  E_\text{yr} = 6858\times0.8 \approx \SI{5487}{kWh/yr}, \qquad
+  CF = \frac{5487}{3\times8760} \approx 0.21
+\end{equation}
+
+\fig{fig_contribution.pdf}{0.75}{Contribution of each wind speed to the mean power
+(mean wind \SI{6}{m/s}).}{fig:contrib}
+
+\begin{table}[H]\centering
+\caption{Sensitivity of the production to the mean wind speed.}\label{tab:sens}
+\begin{tabular}{cccc}
+\toprule
+Mean wind at \SI{20}{m} & Mean power & Energy ($\times$0.8) & Margin over the need\\
+\midrule
+\SI{5}{m/s} & \SI{502}{W}  & $\approx$ \SI{3500}{kWh/yr} & $-27$\,\%\\
+\SI{6}{m/s} & \SI{783}{W}  & $\approx$ \SI{5500}{kWh/yr} & \textbf{+14\,\%}\\
+\SI{7}{m/s} & \SI{1066}{W} & $\approx$ \SI{7500}{kWh/yr} & +55\,\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+The need is covered as soon as the mean wind exceeds about \SI{5.7}{m/s}.
+
+% =====================================================================
+\section{Generator sizing}
+% =====================================================================
+\subsection{Machine parameters}
+
+\begin{table}[H]\centering
+\caption{PMSG parameters.}\label{tab:pmsg}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Poles / slots & 16 poles ($p = 8$ pole pairs) / 24 slots\\
+Topology & Radial flux, outer rotor, surface-mounted NdFeB N42SH magnets (16 magnets, \SI{2.1}{kg})\\
+Geometry & Air-gap diameter \SI{280}{mm}; active length \SI{100}{mm}; air gap \SI{1.5}{mm}\\
+Winding & Three-phase, star; 88 turns per phase; \SI{6}{mm^2} conductor\\
+Magnet flux & $\psi_m = \SI{0.242}{Wb}$\\
+Phase resistance & $R_s = \SI{0.102}{\ohm}$ (at \SI{120}{\celsius})\\
+Inductance & $L_d = L_q = \SI{1.2}{mH}$ (surface magnets)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Frequency and voltage}
+
+\begin{equation}
+  f = \frac{p\,n}{60} = \frac{8\times350}{60} \approx \SI{46.7}{Hz} \text{ at \SI{350}{rpm}},
+  \qquad f \approx \SI{12.7}{Hz} \text{ at \SI{95}{rpm}}
+\end{equation}
+The no-load line voltage sets the rectified voltage:
+\begin{equation}
+  E_{LL} = \sqrt3\cdot\frac{\omega_e\,\psi_m}{\sqrt2} = \sqrt{\tfrac32}\,p\,\Omega\,\psi_m
+  \approx 1.225\times293\times0.242 \approx \SI{87.1}{V}
+\end{equation}
+As in a DC machine with constant field ($E = K\Omega$), the PMSG EMF is proportional to
+speed: $K_e = E_{LL}/\Omega \approx 87.1/36.7 \approx \SI{2.37}{V.s/rad}$.
+
+\subsection{Current}
+
+On the DC side the bridge delivers $I_{dc} = P_{dc}/V_{dc} = 2956/100 \approx \SI{29.6}{A}$.
+A diode bridge draws square-wave phase currents, whose RMS value is used for the copper losses:
+\begin{equation}
+  I_\text{phase} = \sqrt{\tfrac23}\,I_{dc} \approx 0.816\times29.6 \approx \SI{24.1}{A}
+\end{equation}
+With a sinusoidal current, the rated torque would need $i_q = \SI{30.5}{A}$ peak, i.e.\
+$30.5/\sqrt2 \approx \SI{21.6}{A}$ RMS. The \SI{24.1}{A} value is kept because it reflects
+the actual current shape. The current density is $24.1/6 \approx \SI{4}{A/mm^2}$, suitable
+for natural cooling.
+
+\subsection{Losses and efficiency}
+
+The power balance uses $P_a = T\Omega$ for the input, the core and mechanical losses, and
+the stator copper losses $P_{js} = 3R_sI^2$ (star connection); $\eta = P_u/P_a$.
+
+\begin{table}[H]\centering
+\caption{Generator power balance at the rated point.}\label{tab:losses}
+\begin{tabular}{lr}
+\toprule
+Copper losses $3\times0.102\times24.1^2$ & \SI{178}{W}\\
+Core losses & \SI{50}{W}\\
+Mechanical losses & \SI{20}{W}\\
+\midrule
+Total losses & \SI{248}{W}\\
+Output power $P_u$ & \SI{3003}{W}\\
+Input power $P_a$ & \SI{3251}{W}\\
+\textbf{Efficiency} $\eta = P_u/P_a$ & \textbf{0.924}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering
+\caption{Generator operation against wind speed.}\label{tab:genop}
+\begin{tabular}{cccc}
+\toprule
+Wind (m/s) & Speed (rpm) & Power at terminals (W) & Efficiency\\
+\midrule
+3 & 95 & 53 & 0.80\\
+5 & 159 & 275 & 0.90\\
+7 & 223 & 775 & 0.925\\
+9 & 286 & 1654 & 0.929\\
+11 & 350 & 3003 & 0.924\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig{fig_gen_efficiency.pdf}{0.62}{Generator efficiency against wind speed.}{fig:geneta}
+
+\subsection{Temperature rise and insulation}
+
+At \SI{45}{\celsius} ambient, the estimates are about \SI{90}{\celsius} for the frame,
+\SI{120}{\celsius} for the winding and \SI{95}{\celsius} for the magnets (limit
+\SI{150}{\celsius} for the N42SH grade). \textbf{Class F} insulation (\SI{155}{\celsius})
+leaves a \SI{35}{\celsius} margin on the winding; the thermal trip is set at \SI{140}{\celsius}.
+
+\subsection{Short-circuit brake}
+
+With the three phases shorted and $R_s$ neglected, only the inductance limits the current:
+\begin{equation}
+  \hat I_{cc} \approx \frac{\psi_m}{L} = \frac{0.242}{1.2\times10^{-3}} \approx \SI{202}{A} \text{ peak}
+\end{equation}
+This current, about six times the rated peak current, barely depends on speed. Short-circuit
+braking must last only a few seconds.
+
+\subsection{Rating plate}
+
+\begin{table}[H]\centering
+\caption{PMSG rating plate.}\label{tab:plate}
+\begin{tabular}{lr|lr}
+\toprule
+Output power & \SI{3}{kW} & Rated speed & \SI{350}{rpm}\\
+Line voltage & \SI{87.1}{V} & Frequency & \SI{46.7}{Hz}\\
+Phase current & \SI{24.1}{A} & Number of poles & 16\\
+Efficiency & 92.4\,\% & Connection & Star\\
+Insulation class & F & Duty & S1 (continuous)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{Rectifier sizing}
+% =====================================================================
+The rectified voltage is the input voltage of the DC-DC converter:
+\begin{equation}
+  V_{dc,0} = \frac{3\sqrt2}{\pi}\,E_{LL} \approx 1.35\,E_{LL} \quad\text{(no load)}
+\end{equation}
+Under load the voltage drops because of commutation overlap ($3\omega_eLI_{dc}/\pi$), the
+winding resistance and the diode drops.
+
+\begin{table}[H]\centering
+\caption{Rectifier operation against wind speed.}\label{tab:rect}
+\begin{tabular}{cccccc}
+\toprule
+Wind & Speed & $V_{dc}$ under load & $I_{dc}$ & Power & Current to the bus\\
+(m/s) & (rpm) & (V) & (A) & (W) & (A)\\
+\midrule
+3 & 95 & 30 & 1.7 & 50 & 0.9\\
+5 & 159 & 50 & 5.3 & 267 & 5.1\\
+7 & 223 & 69 & 11.0 & 757 & 14.3\\
+9 & 286 & 85 & 19.0 & 1624 & 30.8\\
+11 & 350 & 100 & 29.6 & 2956 & 56.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig{fig_rectifier.pdf}{0.62}{DC voltage and current at the rectifier output.}{fig:rect}
+
+\paragraph{Bridge rating.} At no load the rectified voltage reaches \SI{117}{V} at
+\SI{350}{rpm} and \SI{151}{V} at \SI{450}{rpm} (overspeed threshold). The bridge must
+withstand at least \SI{300}{V} and \SI{40}{A}; a \textbf{\SI{600}{V} / \SI{50}{A}
+three-phase bridge module} is chosen, a standard current rating.
+
+\paragraph{Heat sink.} The diode losses are about \SI{47}{W} at the rated point (efficiency
+0.984). For a junction limited to \SI{125}{\celsius} at \SI{45}{\celsius} ambient, the total
+junction-to-air thermal resistance must stay below $(125-45)/47 \approx \SI{1.7}{K/W}$; a
+heat sink of at most \SI{1}{K/W} is chosen.
+
+\paragraph{Filtering.} DC-DC input capacitor: $C_e = \SI{2.2}{mF}$ / \SI{250}{V}.
+
+% =====================================================================
+\section{DC-DC converter sizing}
+% =====================================================================
+\subsection{Duty cycles and current}
+
+The extreme duty cycles check the control range:
+\begin{equation}
+  \text{Boost at \SI{3}{m/s}: } D = 1-\frac{30}{51.2} \approx 0.41 \qquad
+  \text{Buck at \SI{11}{m/s}: } D = \frac{51.2}{100} \approx 0.51
+\end{equation}
+\begin{equation}
+  I_\text{bus} = \frac{P_{dc}\,\eta_{DC}}{V_\text{bus}} = \frac{2956\times0.97}{51.2} \approx \SI{56}{A} \text{ at the rated point}
+\end{equation}
+
+\subsection{Inductors and capacitors}
+
+In buck mode the inductor is on the bus side. It carries the output current, shared
+between the two phases, about \SI{28}{A} per phase. The target ripple is 30\,\%:
+\begin{equation}
+  \Delta I_L = 0.30\times28 \approx \SI{8.3}{A}, \qquad
+  L = \frac{V_\text{bus}(1-D)}{f_{sw}\,\Delta I_L} = \frac{51.2\times0.488}{20\times10^3\times8.3} \approx \SI{150}{\micro H}
+\end{equation}
+The two phases are shifted by \ang{180}: their ripples partly cancel and the bus ripple
+appears at \SI{40}{kHz}.
+
+\begin{table}[H]\centering
+\caption{DC-DC converter components.}\label{tab:dcdc}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Topology & Four-switch buck-boost, 2 interleaved phases, \SI{20}{kHz} per phase\\
+Inductors & $2\times\SI{150}{\micro H}$, saturation current $\ge$ \SI{40}{A}\\
+Capacitors & input \SI{2.2}{mF} / \SI{250}{V}; output $3\times\SI{4700}{\micro F}$ / \SI{100}{V}\\
+Switches & \SI{200}{V} MOSFETs on the input side (no-load voltage up to \SI{151}{V}); \SI{100}{V} MOSFETs on the bus side; \SI{60}{A} rating (peak per phase $\approx 28+4 = \SI{32}{A}$)\\
+Efficiency & 0.97\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+In light wind, in boost mode, the mean current falls below the ripple and the converter
+runs in discontinuous conduction below about 10\,\% of rated power.
+
+% =====================================================================
+\section{MPPT control parameters}
+% =====================================================================
+The optimal torque coefficient is the only parameter of the MPPT law:
+\begin{equation}
+  k_\text{opt} = \tfrac12\,\rho\,\pi R^5\,\frac{C_p}{\lambda^3}
+  = 0.5\times1.2\times\pi\times1.8^5\times\frac{0.40}{6^3} \approx \SI{0.066}{N.m/(rad/s)^2}
+\end{equation}
+Check: at the rated point $T^* = 0.066\times36.7^2 \approx \SI{89}{N.m}$, which matches the
+rated torque. The inertia of the rotor and generator is about \SI{25}{kg.m^2}, giving a
+mechanical time constant of about \SI{10}{s}, so the speed loop can be slow.
+
+\begin{table}[H]\centering
+\caption{Control thresholds.}\label{tab:thr}
+\begin{tabularx}{\textwidth}{llY}
+\toprule
+Zone & Threshold & Action\\
+\midrule
+Connect / disconnect & 95 / \SI{70}{rpm} & Hysteresis to avoid chattering\\
+Limitation & $n > \SI{350}{rpm}$ & Current limited to \SI{34}{A}\\
+Overspeed 1 & $n > \SI{400}{rpm}$ or $V_{dc} > \SI{130}{V}$ & Dump load and furling\\
+Overspeed 2 & $n > \SI{450}{rpm}$ or no-load $V_{dc} > \SI{150}{V}$ & Phases short-circuited and mechanical brake\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Battery sizing}
+% =====================================================================
+The nominal capacity must cover two days without wind without exceeding the depth of discharge:
+\begin{equation}
+  E_\text{nom} = \frac{E_\text{day}\times N_\text{autonomy}}{\eta_\text{inv}\times DoD}
+  = \frac{10\times2}{0.94\times0.80} \approx \SI{26.6}{kWh}
+\end{equation}
+The battery uses 16 LiFePO$_4$ cells of \SI{280}{Ah} in series and two strings in parallel (16S2P).
+
+\begin{table}[H]\centering
+\caption{Battery and BMS characteristics.}\label{tab:bat}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Nominal voltage & $16\times3.2 = \SI{51.2}{V}$\\
+Voltage range & $16\times2.8 = \SI{44.8}{V}$ (end of discharge) to $16\times3.5 = \SI{56}{V}$ (end of charge)\\
+Capacity & $2\times280 = \SI{560}{Ah}$\\
+Nominal energy & $51.2\times560 \approx \SI{28.7}{kWh}$\\
+Usable energy (80\,\% DoD) & $\approx$ \SI{22.9}{kWh}, i.e.\ $\approx$ \SI{21.6}{kWh} at the load (2.2 days)\\
+C-rates & maximum discharge $142/560 \approx 0.25C$; maximum charge $56/560 = 0.1C$\\
+BMS & \SI{200}{A} continuous; \SI{200}{A} DC contactor; thresholds \SI{3.50}{V} and \SI{2.8}{V} per cell\\
+Mass & $\approx$ \SI{250}{kg}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Inverter sizing}
+% =====================================================================
+\subsection{DC-side currents}
+
+The input current sizes the cables, the fuse and the BMS:
+\begin{equation}
+  I_\text{cont} = \frac{P}{\eta_\text{inv}V_\text{nom}} = \frac{3000}{0.94\times48} \approx \SI{66}{A}
+  \qquad
+  I_\text{peak} = \frac{S_\text{peak}}{\eta_\text{inv}V_\text{min}} = \frac{6000}{0.94\times44.8} \approx \SI{142}{A}
+\end{equation}
+
+\subsection{Stage 1: isolated chopper}
+
+Stage 1 raises the bus voltage (44.8 to \SI{56}{V}) to $V_{HV} = \SI{400}{V}$. The
+transformer ratio must reach \SI{400}{V} at the minimum voltage:
+$n \ge 400/44.8 \approx 8.9$, hence a 1\,:\,9 ratio. The full-bridge primary chopper uses
+\SI{100}{V} / \SI{200}{A} MOSFETs (peak current \SI{142}{A}).
+
+The high-voltage bus capacitor absorbs the \SI{100}{Hz} power ripple of a single-phase output:
+\begin{equation}
+  C_{HV} = \frac{P}{2\pi f\,V_{HV}\,\Delta V} = \frac{3000}{2\pi\times50\times400\times20} \approx \SI{1.2}{mF}
+\end{equation}
+for a ripple $\Delta V = \SI{20}{V}$ (5\,\%); a \SI{1.2}{mF} / \SI{450}{V} capacitor is chosen.
+
+\subsection{Stage 2: H-bridge and filter}
+
+\begin{itemize}
+  \item Modulation index: $m = 230\sqrt2/400 \approx 0.81$.
+  \item Switches: \SI{600}{V} / \SI{50}{A} IGBTs.
+  \item Output current: $3000/230 \approx \SI{13}{A}$ rated; $6000\sqrt2/230 \approx \SI{37}{A}$ peak under overload.
+  \item LC filter: $L_f = \SI{1}{mH}$, $C_f = \SI{10}{\micro F}$.
+\end{itemize}
+The filter cut-off frequency must pass \SI{50}{Hz} and remove the \SI{20}{kHz} switching:
+\begin{equation}
+  f_c = \frac{1}{2\pi\sqrt{L_fC_f}} = \frac{1}{2\pi\sqrt{10^{-3}\times10^{-5}}} \approx \SI{1.6}{kHz}
+\end{equation}
+The cut-off is far above \SI{50}{Hz} and more than ten times below the switching frequency:
+the \SI{20}{kHz} harmonics are attenuated by a factor $(20/1.6)^2 \approx 160$, enough for a
+THD below 5\,\%.
+
+% =====================================================================
+\section{Dump load}
+% =====================================================================
+The resistor must absorb the full turbine power (up to about \SI{3.5}{kW} during
+limitation) when the battery is full:
+\begin{equation}
+  R = \frac{U^2}{P} = \frac{51.2^2}{3500} \approx \SI{0.75}{\ohm} \qquad
+  P_\text{max} = \frac{56^2}{0.75} \approx \SI{4.2}{kW} \qquad
+  \alpha = \frac{P_\text{surplus}\,R}{V_\text{bus}^2}
+\end{equation}
+with $\alpha$ the chopper duty cycle, set so that the resistor dissipates exactly the surplus.
+At \SI{56}{V} the resistor can dissipate up to \SI{4.2}{kW}, which covers the limited
+production with a margin. The current is then $56/0.75 \approx \SI{75}{A}$, so the chopper
+uses a \SI{100}{V} / \SI{150}{A} MOSFET.
+
+% =====================================================================
+\section{Cables and protection}
+% =====================================================================
+The cable cross-section limits the voltage drop:
+\begin{equation}
+  S = \frac{2\,\rho_{Cu}\,L\,I}{\Delta U} \qquad \rho_{Cu} \approx \SI{0.0225}{\ohm.mm^2/m}
+\end{equation}
+\begin{itemize}
+  \item Battery to inverter: \SI{2}{m} at most, \SI{35}{mm^2}. Voltage drop at \SI{66}{A}:
+        $2\times0.0225\times2\times66/35 \approx \SI{0.17}{V}$, i.e.\ 0.35\,\%.
+  \item Turbine to equipment room: for \SI{24.1}{A} and a \SI{3}{V} drop, about
+        \SI{0.36}{mm^2} per metre of cable. For \SI{25}{m} this gives \SI{9}{mm^2}, so the
+        standard \SI{10}{mm^2} size.
+\end{itemize}
+
+\begin{table}[H]\centering
+\caption{Protection ratings.}\label{tab:prot}
+\begin{tabularx}{\textwidth}{llY}
+\toprule
+Device & Rating & Role\\
+\midrule
+Battery fuse & \SI{200}{A} & Short-circuit protection\\
+DC circuit breaker & \SI{125}{A} & Overload protection of the \SI{35}{mm^2} cable; tolerates the \SI{142}{A} peak for \SI{5}{s}\\
+AC circuit breaker & \SI{16}{A} & Rated output current $\approx$ \SI{13}{A}\\
+Residual-current device & \SI{30}{mA} & Protection of people\\
+Generator thermal trip & \SI{140}{\celsius} & Below the magnet limit (\SI{150}{\celsius})\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Power along the chain}
+% =====================================================================
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=5mm]
+  \node[blk] (a) {Shaft\\\SI{3.26}{kW}};
+  \node[blk,right=of a] (b) {Generator\\\SI{3.00}{kW}};
+  \node[blk,right=of b] (c) {Rectifier\\\SI{2.96}{kW}};
+  \node[blk,right=of c] (d) {DC bus\\\SI{2.87}{kW}};
+  \node[blk,right=of d] (e) {Loads\\2.6 to \SI{2.7}{kW}};
+  \draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e);
+\end{tikzpicture}
+\caption{Power at each stage at the rated point.}\label{fig:chain}
+\end{figure}
+
+Over the year, the production of \SI{5487}{kWh/yr} is 14\,\% above the need of
+\SI{4830}{kWh/yr} referred to the generator terminals. Continuity of supply (state of
+charge, hours without power) is checked by the hourly simulation.
+
+% =====================================================================
+\section{Simulation parameters}
+% =====================================================================
+Table~\ref{tab:simpar} gathers the values entered in the MATLAB and PSIM models. The
+simulation results are compared with the values calculated in this report
+(table~\ref{tab:compare}).
+
+\begin{table}[H]\centering\small
+\caption{Simulation parameters.}\label{tab:simpar}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+\multicolumn{2}{l}{\textbf{Wind and turbine}}\\
+Wind & Rayleigh, $\bar v = \SI{6}{m/s}$ ($c = \SI{6.77}{m/s}$), $\rho = \SI{1.2}{kg/m^3}$\\
+Rotor & $R = \SI{1.8}{m}$; $A = \SI{10.2}{m^2}$; $C_p = 0.40$ at $\lambda = 6$\\
+Wind speeds & cut-in \SI{3}{m/s}; rated \SI{11}{m/s}; cut-out \SI{25}{m/s}\\
+Total inertia & $J \approx \SI{25}{kg.m^2}$\\
+\midrule
+\multicolumn{2}{l}{\textbf{PMSG (PSIM PMSM block)}}\\
+Poles & 16\\
+$R_s$; $L_d = L_q$ & \SI{0.102}{\ohm}; \SI{1.2}{mH}\\
+Flux; EMF constant & $\psi_m = \SI{0.242}{Wb}$; $V_{pk}/\text{krpm} \approx \SI{352}{V}$ (line-to-line peak at \SI{1000}{rpm})\\
+Rated point & \SI{350}{rpm}; \SI{89}{N.m}; \SI{87.1}{V}; \SI{24.1}{A}; \SI{46.7}{Hz}\\
+\midrule
+\multicolumn{2}{l}{\textbf{Rectifier and DC-DC}}\\
+Diode bridge & \SI{600}{V} / \SI{50}{A}; $C_e = \SI{2.2}{mF}$\\
+Buck-boost DC-DC & 2 phases, $L = \SI{150}{\micro H}$ per phase, \SI{20}{kHz}; $C_s = \SI{14.1}{mF}$\\
+MPPT & $T^* = k_\text{opt}\Omega^2$, $k_\text{opt} = \SI{0.066}{N.m/(rad/s)^2}$; limited to \SI{34}{A}\\
+\midrule
+\multicolumn{2}{l}{\textbf{Bus, battery and dump load}}\\
+Battery & \SI{51.2}{V}, \SI{560}{Ah} (16S2P); 44.8 to \SI{56}{V}\\
+Dump load & $R = \SI{0.75}{\ohm}$, chopper holding $V_\text{bus}$ at \SI{56}{V}\\
+Load management & loads shed at 35 / 30 / 25\,\% SOC; inverter off at 20\,\%\\
+\midrule
+\multicolumn{2}{l}{\textbf{Inverter and load}}\\
+Stage 1 & transformer 1\,:\,9; $V_{HV} = \SI{400}{V}$; $C_{HV} = \SI{1.2}{mF}$\\
+Stage 2 & H-bridge, PWM \SI{20}{kHz}, $m \approx 0.81$; $L_f = \SI{1}{mH}$, $C_f = \SI{10}{\micro F}$\\
+Load & hourly profile from the design (\SI{8.25}{kWh/day}, \SI{2.5}{kW} peak)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{Quantities to compare between calculation and simulation.}\label{tab:compare}
+\begin{tabularx}{\textwidth}{Yll}
+\toprule
+Quantity & Calculated value & Tool\\
+\midrule
+Mean power and annual energy & \SI{783}{W}; \SI{5487}{kWh/yr} & MATLAB\\
+Generator voltage, current and frequency & \SI{87.1}{V}; \SI{24.1}{A}; \SI{46.7}{Hz} & PSIM\\
+Generator torque and efficiency & \SI{89}{N.m}; 0.924 & PSIM\\
+Rectified voltage and DC current & \SI{100}{V}; \SI{29.6}{A} & PSIM\\
+Inductor current ripple & \SI{8.3}{A} & PSIM\\
+Inverter output voltage and THD & \SI{230}{V}; $<$ 5\,\% & PSIM\\
+Chain efficiency at the rated point & $\approx$ 0.82 & PSIM\\
+State of charge and hours without power & 2.2 days of autonomy & MATLAB\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}
