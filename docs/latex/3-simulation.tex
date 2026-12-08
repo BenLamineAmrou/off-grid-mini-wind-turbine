@@ -1,0 +1,810 @@
+% Part 3 -- Simulation. Compile with pdflatex (twice, for the table of contents).
+\documentclass[11pt,a4paper]{article}
+\input{preamble}
+
+\begin{document}
+\reporttitle{Part 3 -- Simulation}
+\tableofcontents
+\clearpage
+
+% =====================================================================
+\section{Simulation approach}
+% =====================================================================
+The design report chose the architecture and the components, and the sizing report
+calculated their values. This report checks by simulation that the sized system behaves as
+expected. Each calculated quantity is compared with its simulated value, and a gap below
+10\,\% counts as a validation.
+
+\subsection{Two tools for two time scales}
+
+The system has to be checked at two very different time scales:
+\begin{itemize}
+  \item \textbf{the year}: does the production cover the need, and how long does the battery
+        last without wind? This is answered hour by hour over 8760 hours;
+  \item \textbf{the microsecond}: do the converters, switching at \SI{20}{kHz}, give the
+        expected voltages, currents and waveforms?
+\end{itemize}
+No single tool covers both: a year at a \SI{1}{\micro s} step would mean more than
+$3\times10^{13}$ points. The work is therefore split (table~\ref{tab:tools}).
+
+\begin{table}[H]\centering
+\caption{What each tool simulates.}\label{tab:tools}
+\begin{tabularx}{\textwidth}{lYY}
+\toprule
+Tool & What is simulated & What is checked\\
+\midrule
+MATLAB & Rayleigh distribution, power curve, hour-by-hour balance over one year & Annual production, dumped energy, state of charge, hours without power\\
+PSIM & PMSG, diode bridge, DC-DC, MPPT, inverter, dump load & Voltages, currents, frequency, torque, ripple, THD, regulation\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Order of the PSIM circuits}
+
+The conversion chain is not simulated in one block, because a fault would then be
+impossible to locate. It is built as five circuits, each adding one element to the previous
+one or testing one element on its own. A circuit is started only when the previous one is
+validated (figure~\ref{fig:order}).
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm]
+  \node[blk] (m) {MATLAB\\annual energy};
+  \node[blk,right=of m] (a) {Circuit 1\\PMSG + bridge};
+  \node[blk,right=of a] (b) {Circuit 2\\+ DC-DC\\+ battery};
+  \node[blk,right=of b] (c) {Circuit 3\\+ turbine\\+ MPPT};
+  \node[blk,below=8mm of b] (d) {Circuit 4\\inverter + LC};
+  \node[blk,below=8mm of c] (e) {Circuit 5\\dump load};
+  \draw[arr] (m)--(a); \draw[arr] (a)--(b); \draw[arr] (b)--(c);
+  \draw[arr,dashed] (b)--(d); \draw[arr,dashed] (c)--(e);
+\end{tikzpicture}
+\caption{Simulation sequence. Circuits 4 and 5 test the downstream stage and the DC bus
+protection on their own.}\label{fig:order}
+\end{figure}
+
+\subsection{Limits of the PSIM demo version}
+
+The demo version has two limits that shaped the settings:
+\begin{itemize}
+  \item \textbf{6000 saved points at most.} The limit applies to saved points, not computed
+        ones. The time step stays fine (\SI{1}{\micro s} for \SI{20}{kHz}) and only the
+        output settings change: \emph{Print Step} (save one point every $n$) and
+        \emph{Print Time} (save only after a given time). Accuracy is not affected.
+  \item \textbf{No subcircuits.} Blocks supplied as subcircuits, such as some filters, are
+        replaced by elementary blocks (transfer functions).
+\end{itemize}
+
+\paragraph{Control and power interface.} PSIM separates the power circuit (switches,
+inductors) from the control circuit (comparators, controllers). Voltage and current sensors
+pass measurements from power to control; on-off controllers pass the control signals to the
+gates. Voltmeters and ammeters are only used to display waveforms.
+
+% =====================================================================
+\section{Annual energy simulation (MATLAB)}
+% =====================================================================
+\subsection{Objective}
+
+The sizing computed a mean production from the Rayleigh distribution, without looking at
+the order in which windy and calm hours follow each other. Autonomy depends on that order:
+three calm days in a row drain the battery, while the same energy spread over the week
+causes no problem. The MATLAB simulation therefore checks two things:
+\begin{itemize}
+  \item that the calculated annual production (\SI{783}{W} on average, \SI{5487}{kWh/yr})
+        is recovered;
+  \item that the \SI{28.7}{kWh} battery keeps the house supplied, hour by hour, over a
+        realistic year of wind.
+\end{itemize}
+
+\subsection{Model}
+
+The code is split into three files:
+\begin{itemize}
+  \item \texttt{annual\_simulation.m}: main script and parameters;
+  \item \texttt{synthetic\_wind.m}: generation of the wind series;
+  \item \texttt{simulate\_year.m}: hour-by-hour energy balance.
+\end{itemize}
+
+\paragraph{Part A: theoretical production.} The power curve at the generator terminals is
+multiplied by the Rayleigh density and integrated. The mean power is the expected value of
+the power over the wind distribution:
+\begin{equation}
+  \bar P = \int_0^\infty P(v)\,f(v)\,\mathrm{d}v, \quad
+  f(v) = \frac{\pi v}{2\bar v^2}\exp\!\left(-\frac{\pi v^2}{4\bar v^2}\right), \quad
+  P(v) = \begin{cases} 2.25\,v^3 & 3 \le v \le \SI{11}{m/s}\\ \SI{3000}{W} & 11 < v \le \SI{25}{m/s}\\ 0 & \text{otherwise}\end{cases}
+\end{equation}
+The annual energy is $E = 0.8\times\bar P\times8760$, where the factor 0.8 covers
+turbulence, yaw misalignment and downtime, as in the sizing.
+
+\paragraph{Part B: hour-by-hour simulation.} A year of wind is generated hour by hour. The
+magnitude of a vector whose two components are independent Gaussian variables follows a
+Rayleigh distribution. Each component is a first-order autoregressive process, which gives
+the wind its persistence. The series must match both the Rayleigh distribution and the
+hour-to-hour persistence:
+\begin{equation}
+  x_k = \varphi\,x_{k-1} + \sqrt{1-\varphi^2}\,\varepsilon_k, \qquad
+  v_k \propto \sqrt{x_k^2+y_k^2}\,\Bigl(1 + 0.15\sin\tfrac{2\pi(h-9)}{24}\Bigr)
+\end{equation}
+with $\varphi = 0.95$ (persistence), $\varepsilon_k$ Gaussian noise, and an afternoon sea
+breeze of 15\,\% amplitude. The series is then scaled so that its mean is exactly
+\SI{6}{m/s}.
+
+Each hour, the balance follows the chosen architecture. Production supplies the house
+first; the surplus charges the battery up to \SI{56}{A}; whatever is left, with the battery
+full, goes to the dump load. When production falls short, the battery supplies the rest.
+Loads are shed by priority as the state of charge (SOC) falls, with a 5\,\% hysteresis on
+reconnection (table~\ref{tab:prio}).
+
+\begin{table}[H]\centering
+\caption{Priority-based load shedding in the hourly balance.}\label{tab:prio}
+\begin{tabularx}{\textwidth}{lYc}
+\toprule
+Priority & Loads & Shed at SOC\\
+\midrule
+P4 & Air conditioning & 35\,\%\\
+P3 & Deferrable appliances (washing machine, small appliances) & 30\,\%\\
+P2 & Comfort (computer, TV) & 25\,\%\\
+P1 & Essential (fridge, lighting, pump): inverter shutdown & 20\,\%\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Part C: sensitivity.} The calculation is repeated for mean winds of 5 and
+\SI{7}{m/s}.
+
+\begin{table}[H]\centering
+\caption{MATLAB model parameters (all taken from the sizing).}\label{tab:mpar}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Wind & $\bar v = \SI{6}{m/s}$; $\varphi = 0.95$; 15\,\% sea breeze\\
+Turbine & $P = 2.25\,v^3$; cut-in \SI{3}{m/s}; rated \SI{11}{m/s} (\SI{3}{kW}); cut-out \SI{25}{m/s}; factor 0.8\\
+Efficiencies & rectifier 0.97; DC-DC 0.97; battery 0.95 (round trip); inverter 0.94\\
+Battery & \SI{28.7}{kWh}; SOC from 20 to 100\,\%; initial SOC 80\,\%; charge limited to \SI{56}{A}\\
+Load & hourly profile from the design, \SI{8.25}{kWh/day}, split into P1 to P4\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Results}
+
+\fig{A_power_curve_rayleigh.png}{0.62}{Part A: power curve and Rayleigh distribution. The
+integral of their product gives \SI{783}{W}.}{fig:partA}
+\fig{B4_wind_histogram.png}{0.62}{Synthetic wind: the histogram of the year follows the
+target Rayleigh distribution.}{fig:hist}
+\fig{B1_full_year.png}{0.75}{Part B: wind, power and state of charge over the year.}{fig:year}
+\fig{B2_worst_week.png}{0.75}{Worst week: prolonged light wind; the SOC falls to the
+shedding thresholds.}{fig:week}
+\fig{B3_monthly_balance.png}{0.7}{Monthly balance: production, load served and dumped
+energy.}{fig:month}
+
+\begin{table}[H]\centering
+\caption{MATLAB results for a mean wind of \SI{6}{m/s}.}\label{tab:mres}
+\begin{tabular}{lll}
+\toprule
+Quantity & Calculation & Simulation\\
+\midrule
+Mean power & \SI{783}{W} & \SI{783}{W}\\
+Annual energy at the generator terminals & \SI{5487}{kWh/yr} & \SI{5460}{kWh/yr} ($-0.5$\,\%)\\
+Dumped energy & 10\,\% assumed & \SI{2014}{kWh/yr}, i.e.\ 37\,\%\\
+Unserved energy (LPSP) & target 2\,\% & 4.7\,\%\\
+Hours with at least one load shed & -- & \SI{876}{h} (10\,\%)\\
+Hours without power for P1 & -- & \SI{15}{h} (0.2\,\%)\\
+Minimum SOC & 20\,\% & 20\,\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering
+\caption{Sensitivity to the mean wind speed.}\label{tab:msens}
+\begin{tabular}{ccccc}
+\toprule
+Mean wind & Simulated energy & Dumped & LPSP & Hours without power\\
+\midrule
+\SI{5}{m/s} & \SI{3618}{kWh/yr} & \SI{758}{kWh/yr} & 19.5\,\% & \SI{228}{h}\\
+\SI{6}{m/s} & \SI{5460}{kWh/yr} & \SI{2014}{kWh/yr} & 4.7\,\% & \SI{15}{h}\\
+\SI{7}{m/s} & \SI{7328}{kWh/yr} & \SI{3643}{kWh/yr} & 0.45\,\% & \SI{0}{h}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Discussion}
+
+\paragraph{The production is validated.} The simulated energy (\SI{5460}{kWh/yr}) is within
+0.5\,\% of the calculation: the synthetic wind series follows the Rayleigh distribution.
+
+\paragraph{Much more energy is dumped than expected.} The sizing assumed 10\,\% of the
+energy would be dumped; the simulation finds 37\,\%. Wind is persistent: a long windy spell
+fills the battery, after which the production can no longer be stored, and that energy is
+then missing during calm spells. The annual average cannot show this; only the chronological
+simulation reveals it.
+
+\paragraph{Essential loads are protected.} The overall LPSP (4.7\,\%) is above the 2\,\%
+target, but the cuts mostly hit the air conditioning and the deferrable appliances.
+Essential loads lose power for only \SI{15}{h} a year, so the priority scheme does its job.
+
+The sensitivity study shows that the \SI{6}{m/s} site is close to a limit: at
+\SI{5}{m/s}, the LPSP reaches 19.5\,\%. The results also depend on the persistence
+$\varphi$ chosen for the synthetic wind: the longer the wind stays light, the higher the LPSP.
+
+% =====================================================================
+\section{Circuit 1: PMSG at fixed speed with a diode bridge}
+% =====================================================================
+\subsection{What is validated}
+
+Before any electronics is connected, the generator is checked on its own: at the rated
+speed of \SI{350}{rpm}, it must deliver the calculated voltage, frequency, current and
+torque. A constant-speed mechanical load imposes the speed, which isolates the generator
+from the turbine dynamics.
+
+\subsection{Circuit and parameters}
+
+\fig{m1_schematic.png}{0.6}{Circuit 1: PMSM driven at constant speed, diode bridge,
+capacitor $C_e$ and load resistor. The torque sensor sits on the shaft.}{fig:m1}
+
+\begin{table}[H]\centering\small
+\caption{Circuit 1 components and parameters.}\label{tab:m1}
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+PSIM block & Parameters & Source\\
+\midrule
+PMSM & $R_s = \SI{0.102}{\ohm}$; $L_d = L_q = \SI{1.2}{mH}$; $V_{pk}/\text{krpm} = \SI{352}{V}$; 16 poles & Generator sizing\\
+Constant-Speed Load & \SI{350}{rpm} & Turbine rated speed\\
+Torque Sensor & on the shaft & Torque measurement\\
+Three-phase diode bridge & ideal & Rectifier\\
+Capacitor $C_e$ & \SI{2.2}{mF}, initial voltage \SI{123}{V} & Rectifier sizing\\
+Resistor & $\SI{3.38}{\ohm} = \SI{100}{V}/\SI{29.6}{A}$ (then \SI{10}{k\ohm} at no load) & Rated point\\
+Simulation & step \SI{10}{\micro s}; duration \SI{0.25}{s} & No controlled switch\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Adjustment.} In the first no-load run, the DC voltage rose to about \SI{180}{V}.
+At start-up, the capacitor charges through the machine inductance and overshoots the peak,
+and it cannot then discharge into \SI{10}{k\ohm}. An initial voltage of \SI{123}{V} (the
+expected peak) was given to $C_e$.
+
+\subsection{Expected values}
+
+The EMF is proportional to speed. $\hat U_0$ is the peak line-to-line voltage:
+\begin{equation}
+  \hat U_0 = 352\times\frac{350}{1000} = \SI{123.2}{V} \;\Rightarrow\;
+  U_0 = \frac{123.2}{\sqrt2} = \SI{87.1}{V}, \qquad
+  f = \frac{p\,n}{60} = \frac{8\times350}{60} = \SI{46.7}{Hz}
+\end{equation}
+The torque follows from the power balance on the shaft:
+\begin{equation}
+  T = \frac{P_{dc} + 3R_sI^2}{\Omega} = \frac{102.2\times30.2 + 3\times0.102\times24.4^2}{36.65} \approx \SI{89}{N.m}
+\end{equation}
+
+\subsection{Results}
+
+\fig{m1_no_load.png}{0.75}{No-load test: sinusoidal line voltage (\SI{123}{V} peak) and DC
+voltage at \SI{123}{V}.}{fig:m1a}
+\fig{m1_load.png}{0.75}{Load test (\SI{3.38}{\ohm}): DC voltage (\SI{102}{V}), DC current
+(\SI{30}{A}) and square-wave phase current.}{fig:m1b}
+\fig{m1_torque.png}{0.75}{Shaft torque: about \SI{-90}{N.m} on average, with a ripple at
+six times the electrical frequency caused by the diode bridge.}{fig:m1c}
+
+\begin{table}[H]\centering
+\caption{Circuit 1: calculation and simulation.}\label{tab:m1r}
+\begin{tabular}{llll}
+\toprule
+Quantity & Calculation & Simulation & Gap\\
+\midrule
+Line voltage at no load & \SI{87.1}{V} (\SI{123}{V} peak) & \SI{123}{V} peak & $\approx$ 0\,\%\\
+Frequency & \SI{46.7}{Hz} & \SI{46.7}{Hz} (period \SI{21.4}{ms}) & 0\,\%\\
+DC voltage at no load & \SI{123}{V} & \SI{123}{V} & $\approx$ 0\,\%\\
+DC voltage under load & \SI{100}{V} & \SI{102.2}{V} & +2.2\,\%\\
+DC current & \SI{29.6}{A} & \SI{30.2}{A} & +2.0\,\%\\
+RMS phase current & \SI{24.1}{A} & \SI{24.4}{A} & +1\,\%\\
+Torque & \SI{89}{N.m} & \SI{90}{N.m} mean (80 to 100) & +1\,\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Conclusion.} The machine parameters are validated. The slightly high DC voltage
+comes from the ideal model (no diode voltage drop). The negative torque is the PSIM sign
+convention: the machine works as a generator and brakes the shaft.
+
+% =====================================================================
+\section{Circuit 2: DC-DC converter and battery}
+% =====================================================================
+\subsection{What is validated}
+
+The resistor of circuit 1 is replaced by the converter and the battery. With the
+calculated duty cycle, the converter must transfer the generator power to the \SI{51.2}{V}
+bus, the input voltage must settle by itself near \SI{100}{V}, and the inductor current
+ripple must match the calculation of $L$. The control is open loop: the duty cycle is a
+constant set point.
+
+\subsection{Circuit and parameters}
+
+At \SI{350}{rpm} the rectified voltage (\SI{100}{V}) is above the battery voltage, so the
+buck-boost works in buck mode. In that mode switch $S_3$ stays closed and $S_4$ open, and
+the converter reduces to a buck chopper. It is simulated with a MOSFET ($S_1$) and a
+free-wheeling diode (in place of $S_2$), on one phase.
+
+\fig{m2_schematic.png}{0.68}{Circuit 2: generator, diode bridge, $C_e$, buck chopper
+(MOSFET and diode), inductor $L$, $C_s$ and battery. Top: PWM control, set point $D$
+compared with a triangular carrier.}{fig:m2}
+
+\begin{table}[H]\centering\small
+\caption{Circuit 2 components and parameters.}\label{tab:m2}
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+PSIM block & Parameters & Source\\
+\midrule
+MOSFET and Diode & ideal & DC-DC switches\\
+Inductor $L$ & \SI{150}{\micro H}, zero initial current & DC-DC sizing\\
+Capacitor $C_s$ & \SI{14.1}{mF} ($3\times\SI{4700}{\micro F}$) & DC-DC sizing\\
+Battery & DC voltage source \SI{51.2}{V} in series with \SI{10}{m\ohm} & 16S2P battery\\
+DC Voltage Source (control) & $D = 0.512$ & Calculated duty cycle\\
+Triangular Voltage Source & 0 to 1, \SI{20}{kHz} & PWM carrier\\
+Comparator, On-Off Controller & $D$ on +, carrier on $-$ & PWM generation\\
+Simulation & step \SI{1}{\micro s}; duration \SI{0.15}{s} & 50 points per switching period\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Adjustments.} The carrier must be a triangular \emph{voltage} source: PSIM
+treats a current source connected to a comparator as floating. The comparison uses a
+Comparator block rather than an op-amp. The initial inductor current is set to zero,
+because there is no current path at $t = 0$.
+
+\subsection{Expected values}
+
+For a buck chopper in continuous conduction:
+\begin{equation}
+  D = \frac{V_\text{bat}}{V_e} = \frac{51.2}{100} = 0.512, \qquad
+  \Delta I_L = \frac{(V_e - V_\text{bat})\,D}{L\,f_d} = \frac{(100-51.2)\times0.512}{150\times10^{-6}\times20\,000} \approx \SI{8.3}{A}
+\end{equation}
+
+\subsection{Results}
+
+\fig{m2_steady_state.png}{0.78}{Circuit 2 in steady state: input voltage (\SI{101}{V}),
+input current (\SI{32}{A}), inductor current (about \SI{62}{A} with its \SI{20}{kHz}
+ripple) and torque.}{fig:m2r}
+
+\begin{table}[H]\centering
+\caption{Circuit 2: calculation and simulation.}\label{tab:m2r}
+\begin{tabular}{llll}
+\toprule
+Quantity & Calculation & Simulation & Gap\\
+\midrule
+Input voltage & \SI{100}{V} & \SI{101.2}{V} & +1.2\,\%\\
+Input current & \SI{29.6}{A} & \SI{31.9}{A} & +7.8\,\%\\
+Current to the battery & \SI{56}{A} & \SI{61.6}{A} & +10\,\% (see below)\\
+Inductor current ripple & \SI{8.3}{A} & \SI{8.7}{A} (56.8 to \SI{65.5}{A}) & +5\,\%\\
+Torque & \SI{89}{N.m} & \SI{94.3}{N.m} & +6\,\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Conclusion.} The converter works as intended: the input voltage settles at
+\SI{101}{V} and the ripple confirms the choice of \SI{150}{\micro H}. The 10\,\% gap on the
+battery current has a clear cause. The ideal switches have no losses, so the input power is
+\SI{3.23}{kW} instead of the \SI{2.96}{kW} of the calculation, which allowed 3\,\% losses
+in the rectifier and 3\,\% in the DC-DC. The input/output balance holds to 99\,\%.
+
+% =====================================================================
+\section{Circuit 3: turbine and MPPT control}
+% =====================================================================
+\subsection{What is validated}
+
+The speed is no longer imposed: the turbine drives the generator, and the MPPT control must
+bring the rotor by itself to the maximum power point, $\lambda = 6$, at each wind speed.
+This circuit validates the control strategy.
+
+\subsection{Turbine model}
+
+The PSIM Renewable Energy module was not available, so the turbine is modelled by a general
+mechanical load (General-type Load) whose torque is $T = T_c + k_1\Omega$. With a parabolic
+approximation of $C_p$ around its peak, the turbine torque is exactly linear in $\Omega$,
+which fits the form of the PSIM block:
+\begin{equation}
+  C_p(\lambda) = 0.4\,\frac{\lambda}{6}\Bigl(2-\frac{\lambda}{6}\Bigr), \qquad \lambda = \frac{\Omega R}{v}
+\end{equation}
+\begin{equation}
+  T = \frac{P}{\Omega} = \frac{\tfrac12\rho\pi R^2v^3C_p}{\Omega}
+  = \underbrace{\frac{0.8}{6}\cdot\tfrac12\rho\pi R^3v^2}_{A}
+  - \underbrace{\frac{0.4}{36}\cdot\tfrac12\rho\pi R^4v}_{B}\;\Omega
+\end{equation}
+$C_p$ is 0.40 at $\lambda = 6$ and zero at $\lambda = 0$ and $\lambda = 12$. In PSIM the
+driving torque is negative: $T_c = -A$ and $k_1 = B$.
+
+\begin{table}[H]\centering
+\caption{General-type Load parameters ($\rho = \SI{1.2}{kg/m^3}$, $R = \SI{1.8}{m}$).}\label{tab:gtl}
+\begin{tabular}{cccccc}
+\toprule
+Wind & $T_c$ & $k_1$ & $\Omega$ at $\lambda = 6$ & Expected torque & Captured power\\
+\midrule
+\SI{11}{m/s} & $-177.4$ & 2.418 & \SI{36.67}{rad/s} (\SI{350}{rpm}) & \SI{-88.7}{N.m} & \SI{3.26}{kW}\\
+\SI{9}{m/s}  & $-118.7$ & 1.979 & \SI{30.0}{rad/s} (\SI{286}{rpm})  & \SI{-59.3}{N.m} & \SI{1.78}{kW}\\
+\SI{7}{m/s}  & $-71.8$  & 1.539 & \SI{23.3}{rad/s} (\SI{223}{rpm})  & \SI{-35.9}{N.m} & \SI{0.84}{kW}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{MPPT control law}
+
+At optimal $\lambda$, the maximum power varies as $\Omega^3$:
+\begin{equation}
+  P^* = \eta\,k_\text{opt}\,\Omega^3, \qquad
+  k_\text{opt} = \frac{\tfrac12\rho\pi R^5C_{p,\max}}{\lambda_\text{opt}^3} = \SI{0.066}{W/(rad/s)^3}, \qquad
+  I^* = \frac{P^*}{V_{dc}}
+\end{equation}
+$\eta = 0.92$ is the generator efficiency, so $P^*$ is the power expected on the DC side. A
+PI controller compares $I^*$ with the current measured at the bridge output and sets the
+chopper duty cycle $D$.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small]
+  \node[blk] (s) at (0,0) {Speed\\sensor};
+  \node[blk] (p) at (3.2,0) {$P^* = 0.92\cdot0.066\,\Omega^3$};
+  \node[blk] (d) at (6.5,0) {Divider\\$P^*/V_{dc}$};
+  \node[blk] (l) at (9.1,0) {Limiter\\0 to \SI{34}{A}};
+  \node[circle,draw=navy,inner sep=1pt] (sum) at (11.0,0) {$\Sigma$};
+  \node[blk,minimum width=10mm] (pi) at (12.4,0) {PI};
+  \node[blk] (f) at (6.5,-1.6) {Filter\\\SI{5}{Hz}};
+  \node (v) at (4.4,-1.6) {$V_{dc}$};
+  \node[blk] (l2) at (12.4,-3.0) {Limiter\\0.05 to 0.95};
+  \node[blk] (c) at (9.4,-3.0) {Comparator\\+ on-off};
+  \node[blk] (mos) at (6.5,-3.0) {MOSFET};
+  \draw[arr] (s)--node[above]{$\Omega$}(p); \draw[arr] (p)--(d); \draw[arr] (d)--(l);
+  \draw[arr] (l)--node[above]{$I^*$}(sum); \draw[arr] (sum)--(pi);
+  \draw[arr] (v)--(f); \draw[arr] (f)--(d);
+  \draw[arr] (11.0,-1.6) node[below,font=\scriptsize]{$I$ measured} -- node[right,font=\scriptsize]{$-$}(sum.south);
+  \draw[arr] (pi)--(l2); \draw[arr] (l2)--node[above]{$D$}(c); \draw[arr] (c)--(mos);
+\end{tikzpicture}
+\caption{MPPT control chain built in PSIM. The current $I$ is measured by a current sensor
+at the bridge output; $V_{dc}$ by a voltage sensor across $C_e$.}\label{fig:mpptchain}
+\end{figure}
+
+\subsection{Circuit and parameters}
+
+\fig{m3_schematic.png}{0.72}{Circuit 3: the turbine (General-type Load) replaces the fixed
+speed; the MPPT control chain drives the chopper.}{fig:m3}
+
+\begin{table}[H]\centering\small
+\caption{Circuit 3 parameters (in addition to those of circuit 2).}\label{tab:m3}
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+PSIM block & Parameters & Role\\
+\midrule
+General-type Load & $T_c$, $k_1$ from table~\ref{tab:gtl} & Turbine\\
+PMSM & moment of inertia \SI{1}{kg.m^2} & Steady state in under \SI{2}{s}\\
+Speed Sensor & gain 0.10472 (rpm $\to$ rad/s) & Measures $\Omega$\\
+Math Function & $0.92\times0.066\,x_1^3$ & Reference power\\
+s-domain Transfer Function & $1/(1+0.0318\,s)$ & Filters $V_{dc}$ at \SI{5}{Hz}\\
+Limiter & 10 to \SI{1000}{V} on $V_{dc}$; 0 to \SI{34}{A} on $I^*$ & Protection\\
+Summer, PI Controller & gains 1 and $-1$; $K_p = 0.002$, $\tau = \SI{0.01}{s}$ & Current control\\
+Limiter & 0.05 to 0.95 & Duty-cycle bounds\\
+Simulation & step \SI{1}{\micro s}; 1 to \SI{2}{s}; Print Step 200 to 400 & 6000-point limit\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Tuning the loop}
+
+The MPPT loop needed several adjustments, which are part of the results:
+\begin{enumerate}
+  \item \textbf{Current sensor wiring.} The duty cycle stayed stuck at a limit (0.05 or 0.95
+        depending on the sign of the gains). The sensor read about \SI{50}{A} while no
+        current was flowing: the control wire was connected to the power line instead of the
+        current sensor output.
+  \item \textbf{Loop oscillation.} Once the wiring was fixed, the input voltage and current
+        oscillated at about \SI{100}{Hz} with a growing amplitude
+        (figure~\ref{fig:m3osc}). The generator inductance seen by the bridge and $C_e$
+        form a resonant circuit:
+        \begin{equation*}
+          f_r = \frac{1}{2\pi\sqrt{2L_sC_e}} = \frac{1}{2\pi\sqrt{2.4\times10^{-3}\times2.2\times10^{-3}}} \approx \SI{70}{Hz}.
+        \end{equation*}
+        Because the current is measured inside this circuit, a PI that is too fast sustains
+        the resonance. Filtering $V_{dc}$ was not enough.
+  \item \textbf{PI tuning.} The first setting ($K_p = 0.005$, $\tau = \SI{2}{ms}$) was
+        unstable; a very slow one ($K_p = 0.0005$, $\tau = \SI{50}{ms}$) kept the chopper
+        from delivering current. The intermediate setting $K_p = 0.002$, $\tau = \SI{10}{ms}$
+        gives a bounded oscillation and steady mechanical quantities.
+\end{enumerate}
+
+\fig{m3_first_tuning.png}{0.75}{First PI setting: growing oscillation of the input voltage
+and current.}{fig:m3osc}
+
+\subsection{Results}
+
+\fig{m3_11ms.png}{0.78}{Wind of \SI{11}{m/s}: the torque (blue) settles at \SI{-89}{N.m}
+within \SI{0.3}{s}; the input voltage (brown) oscillates around \SI{100}{V}.}{fig:m3a}
+\fig{m3_speed_11ms.png}{0.75}{Rotor speed at \SI{11}{m/s}: rises without overshoot to
+\SI{36.4}{rad/s}.}{fig:m3b}
+
+\begin{figure}[H]\centering
+  \includegraphics[width=0.49\textwidth]{m3_9ms.png}\hfill
+  \includegraphics[width=0.49\textwidth]{m3_7ms.png}
+  \caption{Speed and torque at \SI{9}{m/s} (left) and \SI{7}{m/s} (right). The lighter the
+  wind, the slower the convergence, because less torque is available to correct the speed.}\label{fig:m3c}
+\end{figure}
+
+\begin{table}[H]\centering\small
+\caption{Circuit 3: calculation and simulation.}\label{tab:m3r}
+\begin{tabular}{cccccc}
+\toprule
+Wind & Calculated $\Omega$ & Simulated $\Omega$ & Calculated torque & Simulated torque & Simulated $\lambda$\\
+\midrule
+\SI{11}{m/s} & \SI{36.67}{rad/s} & \SI{36.43}{rad/s} ($-0.7$\,\%) & \SI{-88.7}{N.m} & \SI{-89.3}{N.m} & 5.96\\
+\SI{9}{m/s}  & \SI{30.0}{rad/s}  & \SI{29.9}{rad/s} ($-0.3$\,\%)  & \SI{-59.3}{N.m} & \SI{-59.5}{N.m} & 5.98\\
+\SI{7}{m/s}  & \SI{23.3}{rad/s}  & \SI{23.3}{rad/s} ($\approx$ 0\,\%) & \SI{-35.9}{N.m} & \SI{-35.9}{N.m} & 6.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At \SI{11}{m/s} the captured power is $89.3\times36.43 \approx \SI{3253}{W}$, i.e.\ 99.8\,\%
+of the maximum (\SI{3261}{W}). In steady state the mean input voltage is about \SI{100}{V}
+and the bridge current about \SI{29}{A}, against \SI{100}{V} and \SI{29.6}{A} calculated. At
+\SI{7}{m/s} the mechanical power is $35.9\times23.3 \approx \SI{836}{W}$, i.e.\ about
+\SI{770}{W} at the terminals with an efficiency of 0.92 (\SI{775}{W} calculated); this last
+value is derived, not measured.
+
+\paragraph{Conclusion.} At all three wind speeds the MPPT holds the turbine at
+$\lambda \approx 6$, hence at maximum $C_p$. The small speed gap at \SI{11}{m/s} comes from
+the 0.92 factor in the reference. Since the $C_p(\lambda)$ curve is flat near its peak, it
+costs only 0.2\,\% of power. The residual oscillation of the input voltage is a limit of
+this control and is discussed at the end of the report.
+
+% =====================================================================
+\section{Circuit 4: inverter and LC filter}
+% =====================================================================
+\subsection{What is validated}
+
+The inverter is simulated on its own, fed by a \SI{400}{V} DC source that stands for the
+output of stage 1 (isolated chopper). Stage 2 (H-bridge and filter) must deliver \SI{230}{V}
+RMS at \SI{50}{Hz} with a THD below 5\,\% (the voltage quality requirement), at rated load
+and then at a \SI{6}{kVA} overload.
+
+\subsection{Circuit and parameters}
+
+\fig{m4_schematic.png}{0.62}{Circuit 4: \SI{400}{V} source, $C_{HV}$, IGBT H-bridge,
+$L_fC_f$ filter and load. Bottom: unipolar PWM, two opposite sine references compared with a
+common carrier.}{fig:m4}
+
+\begin{table}[H]\centering\small
+\caption{Circuit 4 components and parameters.}\label{tab:m4}
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+PSIM block & Parameters & Role\\
+\midrule
+DC Voltage Source & \SI{400}{V} & Stage 1 output\\
+Capacitor $C_{HV}$ & \SI{1.2}{mF}, initial voltage \SI{400}{V} & High-voltage bus decoupling\\
+IGBT ($\times$4) & ideal & H-bridge\\
+Inductor $L_f$; Capacitor $C_f$ & \SI{1}{mH}; \SI{10}{\micro F} & Output filter\\
+Resistor & \SI{17.6}{\ohm} (\SI{3}{kW}) then \SI{8.8}{\ohm} (\SI{6}{kVA}) & Load\\
+Triangular Voltage Source & $-1$ to $+1$, \SI{20}{kHz} & Carrier\\
+Sinusoidal Voltage Source ($\times$2) & amplitude 0.81; \SI{50}{Hz}; phases \ang{0} and \ang{180} & References\\
+Comparator, NOT Gate & 2 of each & Control of both legs\\
+On-Off Controller & 4 & Gate interface\\
+Simulation & step \SI{1}{\micro s}; \SI{0.1}{s}; Print Time \SI{0.06}{s}; Print Step 8 & Two saved periods\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Output settings.} Data is saved only from 0.06 to \SI{0.1}{s}, once the filter
+is in steady state. One point every \SI{8}{\micro s} (\SI{125}{kHz}) is enough to capture
+the switching harmonics, which sit around \SI{40}{kHz} with unipolar PWM. With a coarser
+step, the FFT would alias these harmonics and the THD would be wrong.
+
+\subsection{Expected values}
+
+The modulation index sets the amplitude and the filter removes the switching:
+\begin{equation}
+  m = \frac{230\sqrt2}{400} \approx 0.81, \qquad
+  f_0 = \frac{1}{2\pi\sqrt{L_fC_f}} \approx \SI{1.6}{kHz}, \qquad
+  I = \frac{230}{17.6} = \SI{13.07}{A}
+\end{equation}
+The \SI{1.6}{kHz} cut-off passes \SI{50}{Hz} and strongly attenuates the harmonics at
+\SI{40}{kHz}, which are 25 times higher.
+
+\subsection{Results}
+
+\fig{m4_nominal.png}{0.72}{Rated load (\SI{17.6}{\ohm}): sinusoidal output voltage of
+\SI{229.3}{V} RMS and current of \SI{13.03}{A}.}{fig:m4a}
+\fig{m4_overload.png}{0.72}{Overload (\SI{8.8}{\ohm}): \SI{229.2}{V} and \SI{26.04}{A} RMS.}{fig:m4b}
+\fig{m4_thd.png}{0.72}{THD measured at rated load: $1.31\times10^{-3}$, i.e.\ 0.13\,\%.}{fig:m4c}
+
+\begin{table}[H]\centering
+\caption{Circuit 4: calculation and simulation.}\label{tab:m4r}
+\begin{tabular}{llll}
+\toprule
+Quantity & Calculation & Simulation & Gap\\
+\midrule
+Output voltage, \SI{17.6}{\ohm} & \SI{230}{V} & \SI{229.3}{V} & $-0.3$\,\%\\
+Output current, \SI{17.6}{\ohm} & \SI{13.07}{A} & \SI{13.03}{A} & $-0.3$\,\%\\
+Output voltage, \SI{8.8}{\ohm} & \SI{230}{V} $\pm$ 10\,\% & \SI{229.2}{V} & $-0.35$\,\%\\
+Output current, \SI{8.8}{\ohm} & \SI{26.1}{A} & \SI{26.04}{A} & $-0.2$\,\%\\
+Frequency & \SI{50}{Hz} & \SI{50}{Hz} & 0\,\%\\
+Voltage THD, \SI{17.6}{\ohm} & $<$ 5\,\% & 0.13\,\% & met\\
+Voltage THD, \SI{8.8}{\ohm} & $<$ 5\,\% & 0.12\,\% & met\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Conclusion.} The inverter meets every requirement. The voltage drops by only
+\SI{0.1}{V} when the load doubles, because the drop across $L_f$ (\SI{0.314}{\ohm} at
+\SI{50}{Hz}) stays small, and the THD is about 40 times below the limit. The THD is slightly
+lower under overload, since the smaller resistance damps the filter more. The output sine is
+shifted by \ang{180} from the reference, because the comparator of the $+\sin$ reference
+drives the right-hand leg; this changes neither the RMS value nor the THD.
+
+% =====================================================================
+\section{Circuit 5: dump load}
+% =====================================================================
+\subsection{What is validated}
+
+When the battery is full, the BMS opens its charge contactor: the surplus can no longer be
+stored and would push the bus voltage up. The dump-load chopper must then absorb the surplus
+in the \SI{0.75}{\ohm} resistor and hold the bus at \SI{56}{V} (end of charge,
+\SI{3.50}{V} per cell). The test checks the regulation and its response to a sudden load
+removal.
+
+\subsection{Circuit and parameters}
+
+A battery modelled as an ideal voltage source would set the bus voltage itself, and the test
+would prove nothing. The ``battery full, contactor open'' case is therefore represented by a
+current source (the DC-DC output) feeding $C_s$.
+
+\fig{m5_schematic.png}{0.62}{Circuit 5: \SI{56}{A} source, $C_s$, dump branch
+(\SI{0.75}{\ohm} and PWM-driven MOSFET), load branch (\SI{3.1}{\ohm} and MOSFET removed at
+\SI{0.25}{s}); bottom: bus voltage control.}{fig:m5}
+
+\begin{table}[H]\centering\small
+\caption{Circuit 5 components and parameters.}\label{tab:m5}
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+PSIM block & Parameters & Role\\
+\midrule
+DC Current Source & \SI{56}{A} & DC-DC output at full power\\
+Capacitor $C_s$ & \SI{14.1}{mF}, initial voltage \SI{56}{V} & Bus capacitor\\
+Resistor + MOSFET & \SI{0.75}{\ohm} & Dump branch\\
+Resistor + MOSFET & \SI{3.1}{\ohm} ($\approx$ \SI{1}{kW} at \SI{56}{V}) & Inverter-side load\\
+Voltage Sensor, DC Voltage Source & gain 1; set point \SI{56}{V} & Measurement and set point\\
+Summer, PI Controller & gains 1 and $-1$; $K_p = 0.1$, $\tau = \SI{5}{ms}$ & Regulation\\
+Limiter & 0 to 1 & Duty cycle $\alpha$\\
+Triangular Voltage Source, Comparator & 0 to 1, \SI{20}{kHz} & Dump-load PWM\\
+Step Voltage Source, NOT Gate & step at \SI{0.25}{s} & Load removal\\
+Simulation & step \SI{1}{\micro s}; \SI{0.5}{s}; Print Step 100 & 5000 points\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{PI tuning.} The loop needs enough bandwidth to recover in under \SI{50}{ms}. A
+change $\Delta\alpha$ changes the absorbed current by
+$\Delta I = \Delta\alpha\,V/R = 74.7\,\Delta\alpha$, and the capacitor integrates this current.
+With $K_p = 0.1$ the crossover frequency is about $K_p\times74.7/C_s \approx \SI{530}{rad/s}$
+(\SI{85}{Hz}). The PI zero ($1/\tau = \SI{200}{rad/s}$) sits below it, which gives a phase
+margin of about \ang{70}.
+
+\subsection{Expected values}
+
+The resistor must absorb exactly the surplus:
+\begin{equation}
+  P_\text{dump} = \alpha\,\frac{V^2}{R} \;\Rightarrow\; \alpha = \frac{P_\text{surplus}R}{V^2}, \qquad
+  P_\text{surplus} = 56\times56 - \frac{56^2}{3.1} = 3136 - 1012 = \SI{2124}{W}
+\end{equation}
+With the load: $\alpha = 2124\times0.75/3136 = 0.508$. Without the load:
+$\alpha = 3136\times0.75/3136 = 0.75$.
+
+\subsection{Results}
+
+\fig{m5_bus_voltage.png}{0.72}{Bus voltage: \SI{56}{V} in steady state; when the load is
+removed (\SI{0.25}{s}), a peak at \SI{57.5}{V} and a return to \SI{56}{V} in about
+\SI{20}{ms}.}{fig:m5a}
+\fig{m5_duty_cycle.png}{0.72}{Duty cycle $\alpha$: 0.508 with the load, 0.75 after it is
+removed.}{fig:m5b}
+
+\begin{table}[H]\centering
+\caption{Circuit 5: calculation and simulation.}\label{tab:m5r}
+\begin{tabular}{llll}
+\toprule
+Quantity & Calculation & Simulation & Gap\\
+\midrule
+$\alpha$ with the \SI{1}{kW} load & 0.508 & 0.5083 & +0.04\,\%\\
+$\alpha$ without load & 0.75 & 0.75 & $\approx$ 0\,\%\\
+Dumped power with the load & \SI{2.12}{kW} & \SI{2.13}{kW} & $\approx$ 0\,\%\\
+Steady-state bus voltage & \SI{56}{V} & \SI{56.0}{V} & 0\,\%\\
+Peak at load removal & -- & \SI{57.5}{V} & +2.7\,\%\\
+Recovery time to \SI{56}{V} & $<$ \SI{50}{ms} & $\approx$ \SI{20}{ms} & met\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Conclusion.} The dump load holds the bus at \SI{56}{V} with no steady-state
+error, thanks to the integral action of the PI, and absorbs exactly the calculated surplus.
+The \SI{59.2}{V} peak at start-up is not meaningful: the PI starts from $\alpha = 0$, which
+never happens in operation.
+
+\paragraph{Note on the current measurement.} With a Print Step of \SI{100}{\micro s}, exactly
+two PWM periods, SimView always saves the same instant of the period, so the resistor
+current looks constant at \SI{74.7}{A} ($= 56/0.75$, MOSFET on). This is a sampling effect:
+the real mean current is $\alpha\times\SI{74.7}{A}$. The powers were therefore derived from
+$\alpha$.
+
+% =====================================================================
+\section{Summary: calculation against simulation}
+% =====================================================================
+\begin{table}[H]\centering\small
+\caption{Summary table.}\label{tab:summary}
+\begin{tabular}{llll}
+\toprule
+Quantity & Calculation & Simulation & Gap\\
+\midrule
+\multicolumn{4}{l}{\textbf{MATLAB: energy}}\\
+Mean power & \SI{783}{W} & \SI{783}{W} & 0\,\%\\
+Annual energy & \SI{5487}{kWh/yr} & \SI{5460}{kWh/yr} & $-0.5$\,\%\\
+Dumped energy & 10\,\% & 37\,\% & underestimated\\
+Hours without power (P1) & -- & \SI{15}{h/yr} & --\\
+\multicolumn{4}{l}{\textbf{Circuit 1: generator}}\\
+No-load line voltage & \SI{87.1}{V} & \SI{87}{V} & $\approx$ 0\,\%\\
+Frequency & \SI{46.7}{Hz} & \SI{46.7}{Hz} & 0\,\%\\
+DC voltage and current & \SI{100}{V}; \SI{29.6}{A} & \SI{102.2}{V}; \SI{30.2}{A} & +2\,\%\\
+Phase current & \SI{24.1}{A} & \SI{24.4}{A} & +1\,\%\\
+Torque & \SI{89}{N.m} & \SI{90}{N.m} & +1\,\%\\
+\multicolumn{4}{l}{\textbf{Circuit 2: DC-DC}}\\
+Current to the battery & \SI{56}{A} & \SI{61.6}{A} & +10\,\% (no losses)\\
+Inductor current ripple & \SI{8.3}{A} & \SI{8.7}{A} & +5\,\%\\
+\multicolumn{4}{l}{\textbf{Circuit 3: MPPT}}\\
+Speed at 11 / 9 / \SI{7}{m/s} & 36.67 / 30.0 / \SI{23.3}{rad/s} & 36.43 / 29.9 / \SI{23.3}{rad/s} & $\le$ 0.7\,\%\\
+Captured power at \SI{11}{m/s} & \SI{3261}{W} & \SI{3253}{W} & $-0.2$\,\%\\
+\multicolumn{4}{l}{\textbf{Circuit 4: inverter}}\\
+Output voltage & \SI{230}{V} & \SI{229.3}{V} & $-0.3$\,\%\\
+THD & $<$ 5\,\% & 0.13\,\% & met\\
+\multicolumn{4}{l}{\textbf{Circuit 5: dump load}}\\
+$\alpha$ with / without load & 0.508 / 0.75 & 0.508 / 0.75 & $\approx$ 0\,\%\\
+Bus recovery to \SI{56}{V} & $<$ \SI{50}{ms} & \SI{20}{ms} & met\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Every electrical quantity is matched within 10\,\%, most of them within 3\,\%. The only
+result that challenges a sizing assumption is the share of dumped energy, which only the
+chronological simulation could reveal.
+
+% =====================================================================
+\section{Limitations and next steps}
+% =====================================================================
+\subsection{Limitations}
+\begin{itemize}
+  \item \textbf{Ideal components.} Diodes, MOSFETs and IGBTs have no voltage drop and no
+        switching losses, and the core and mechanical losses of the machine (\SI{70}{W}) are
+        not modelled. The simulated efficiencies are therefore optimistic, which explains the
+        10\,\% gap in circuit 2.
+  \item \textbf{Simplified converter.} The DC-DC is simulated on one phase and in buck mode
+        only; interleaving and boost mode (winds below \SI{6}{m/s}) are not checked.
+  \item \textbf{Simplified turbine.} The torque is a linear approximation around
+        $\lambda = 6$ at constant wind. The inertia is reduced to \SI{1}{kg.m^2} instead of
+        about \SI{25}{kg.m^2}, which speeds up the dynamics. Power limitation above
+        \SI{11}{m/s} is not simulated.
+  \item \textbf{Residual MPPT oscillation.} The current loop sustains an oscillation of
+        about \SI{100}{Hz} on the input voltage (80 to \SI{120}{V}), linked to the resonance
+        between the generator inductance and $C_e$. The mechanical quantities are not
+        affected, but it stresses $C_e$ and the bridge.
+  \item \textbf{Inverter stage 1 not simulated.} The isolated \SI{51.2}{V} to \SI{400}{V}
+        chopper is replaced by an ideal source.
+  \item \textbf{Separate circuits.} The complete chain (turbine, MPPT, battery, inverter,
+        dump load) is not simulated as a whole.
+  \item \textbf{Synthetic wind.} The annual simulation uses a generated series, not site
+        measurements, and the LPSP depends strongly on the chosen persistence. Battery ageing
+        and temperature are ignored.
+\end{itemize}
+
+\subsection{Next steps}
+\begin{itemize}
+  \item Remove the MPPT oscillation: optimal-voltage control ($V_{dc}^* = f(\Omega)$, no
+        current loop), active damping, or a larger $C_e$.
+  \item Simulate the two interleaved phases and the boost mode of the DC-DC, then inverter
+        stage 1 with its 1\,:\,9 transformer.
+  \item Use real component models (on-state resistance, diode drop) to estimate the chain
+        efficiency, expected around 0.82.
+  \item Use the Wind Turbine block and the lithium battery model of the Renewable Energy
+        module, with a stepped or measured wind.
+  \item Rerun the annual simulation with wind data measured in Metline, and revisit the
+        battery size or add a useful dump load (water heater) to recover the 37\,\% of
+        energy that is currently lost.
+\end{itemize}
+
+\end{document}
