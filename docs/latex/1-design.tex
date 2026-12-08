@@ -1,0 +1,585 @@
+% Part 1 -- Design. Compile with pdflatex (twice, for the table of contents).
+\documentclass[11pt,a4paper]{article}
+\input{preamble}
+
+\begin{document}
+\reporttitle{Part 1 -- Design}
+\tableofcontents
+\clearpage
+
+% =====================================================================
+\section{Introduction}
+% =====================================================================
+\subsection{Context}
+
+About \SI{692}{GW} of renewable capacity was added worldwide in 2025, a record
+(IRENA, \emph{Renewable Capacity Statistics 2026}). Tunisia is far behind that trend:
+renewables supplied 6\,\% of its electricity in 2025 and 9\,\% by the end of May 2026,
+while natural gas still produced about 90.8\,\% (ONEM, energy situation report). The
+national target is 35\,\% renewable electricity by 2030.
+
+A house with no grid connection has to produce its electricity on site. The Bizerte
+region already hosts wind farms, so wind is a realistic local resource.
+
+\subsection{Objective and method}
+
+The goal is a stand-alone wind power system for a house of three to four people near
+Metline, in the Bizerte governorate. The work is split into three reports:
+\begin{enumerate}
+  \item \textbf{Design} (this report): choose the architecture and each component, and
+        explain each choice against the alternatives;
+  \item \textbf{Sizing}: calculate the ratings of each component;
+  \item \textbf{Simulation} (MATLAB, PSIM): check that the sized system works and
+        compare the simulated values with the calculations.
+\end{enumerate}
+The design runs from the load to the machine. The load sets the energy to produce and
+the site sets the resource. Together they size the turbine, which then sets the
+generator, and the generator sets the power electronics and the storage.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm]
+  \node[blk] (a) {Load};
+  \node[blk,right=of a] (b) {Wind\\resource};
+  \node[blk,right=of b] (c) {Turbine};
+  \node[blk,right=of c] (d) {Generator};
+  \node[blk,below=8mm of d] (e) {Power\\electronics};
+  \node[blk,left=of e] (f) {Storage and\\inverter};
+  \node[blk,left=of f] (g) {Control and\\protection};
+  \node[blk,left=of g] (h) {Simulation};
+  \draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e);
+  \draw[arr] (e)--(f); \draw[arr] (f)--(g); \draw[arr] (g)--(h);
+\end{tikzpicture}
+\caption{Design sequence.}\label{fig:method}
+\end{figure}
+
+% =====================================================================
+\section{Requirements}
+% =====================================================================
+\subsection{The site}
+
+Metline is a hilly coastal town at about \ang{37.2}\,N and \ang{10.08}\,E, with a mean
+altitude of about \SI{120}{m}. At that altitude and a mean temperature of
+\SI{18.5}{\celsius}, the air density is $\rho = \SI{1.2}{kg/m^3}$.
+
+\subsection{Wind resource}
+
+\paragraph{Mean speed.} The design mean speed is \SI{6}{m/s} at a height of \SI{20}{m}.
+Data compiled for the Bizerte wind farms (Wind Harvest) give about \SI{7.07}{m/s} at
+\SI{20}{m}, but those farms sit on very exposed sites. A house is usually more sheltered,
+so the value is reduced by about 15\,\%. Mean speeds of 5 and \SI{7}{m/s} are used to test
+how sensitive the results are.
+
+\paragraph{Speed distribution.} Turbine power varies as $v^3$, so the energy produced
+depends on how often each wind speed occurs, and the mean alone is not enough. The speeds
+are modelled with a Rayleigh distribution, which is a Weibull distribution with shape
+factor $k = 2$:
+\begin{equation}
+  f(v) = \frac{2v}{c^2}\exp\!\left[-\left(\frac{v}{c}\right)^{2}\right],
+  \qquad \bar v = c\,\frac{\sqrt{\pi}}{2}
+\end{equation}
+where $c$ is the scale parameter (m/s) and $\bar v$ the mean speed. Zghal, Kantchev and
+Kchaou (2011) studied Bizerte among five Tunisian sites. They give monthly mean speeds but
+no site-specific Weibull parameters, so the usual value $k = 2$ is kept.
+
+\fig{fig_rayleigh.pdf}{0.72}{Rayleigh distribution for mean wind speeds of 5, 6 and
+\SI{7}{m/s}.}{fig:rayleigh}
+
+\subsection{Household load}
+
+The energy used by an appliance is its power times its operating time, $E = P\,t$.
+Table~\ref{tab:loads} gives the daily balance.
+
+\begin{table}[H]\centering
+\caption{Daily energy use.}\label{tab:loads}
+\begin{tabularx}{0.9\textwidth}{Yrl}
+\toprule
+Appliance & kWh/day & Hours of use\\
+\midrule
+Air conditioning (\SI{900}{W})   & 3.6  & 1 pm -- 5 pm\\
+Fridge                           & 1.2  & all day\\
+Water pump (\SI{750}{W})         & 0.75 & 7 am -- 8 am\\
+TV and lighting                  & 0.9  & 6 pm -- 11 pm\\
+Computer                         & 0.5  & 8 am -- 6 pm\\
+Washing machine                  & 0.3  & 10 am -- 11 am\\
+Small appliances and misc.       & 1.0  & spread over the day\\
+\midrule
+Total                            & 8.25 &\\
+\textbf{Design total (20\,\% margin)} & \textbf{10} &\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The 20\,\% margin covers uncertainty on operating times and on the real power of the
+appliances. The design load is therefore \SI{10}{kWh/day}, or \SI{3650}{kWh/year}. Air
+conditioning alone accounts for 43\,\% of the consumption.
+
+\fig{fig_load_profile.pdf}{0.78}{Hourly load profile of the house.}{fig:profile}
+
+\subsection{Power and quality requirements}
+
+The highest hourly mean is \SI{1.04}{kW}, but several appliances can start at the same
+time, so the simultaneous peak is estimated at \SI{2.5}{kW}. The compressors of the air
+conditioner and the fridge, and the water pump, are driven by induction motors whose
+starting current reaches 4 to 8 times the rated current. The inverter must therefore
+accept a short overload well above its continuous rating.
+
+\begin{table}[H]\centering
+\caption{System requirements.}\label{tab:specs}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Requirement & Value\\
+\midrule
+Energy        & \SI{10}{kWh/day}, i.e.\ \SI{3650}{kWh/year}\\
+Power         & \SI{2.5}{kW} simultaneous peak; inverter rated \SI{3}{kW} continuous and \SI{6}{kVA} for \SI{5}{s}\\
+Voltage quality & \SI{230}{V} $\pm$10\,\%, \SI{50}{Hz}, total harmonic distortion (THD) $<$ 5\,\%\\
+Autonomy      & 2 days without wind\\
+Out of scope  & Cooking (gas); hot water (solar thermal, with the dump load as backup heater)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{System architecture}
+% =====================================================================
+\subsection{Conversion chain}
+
+On an isolated site the energy must be produced locally, and storage is needed because
+production and consumption do not happen at the same time. The rotor turns the kinetic
+energy of the wind into mechanical energy, and the generator turns it into electrical
+energy. The power electronics conditions this energy and feeds a DC bus, which supplies
+the inverter, the battery and the dump load.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+  \foreach \n/\x/\t in {w/0/Wind, r/2.4/{Rotor\\$D=\SI{3.6}{m}$}, g/4.8/{PMSG\\16 poles},
+                        d/7.2/{Diode\\bridge}, c/9.6/{DC-DC\\MPPT}}
+    \node[blk] (\n) at (\x,0) {\t};
+  \draw[arr] (w)--(r); \draw[arr] (r)--(g); \draw[arr] (g)--(d); \draw[arr] (d)--(c);
+  \draw[navy,line width=1.6pt] (-0.8,-1.4) -- (11.2,-1.4) node[pos=0.06,above,font=\scriptsize] {DC bus \SI{51.2}{V}};
+  \draw[arr] (c.south) -- (9.6,-1.4);
+  \foreach \n/\x/\t in {h/0/{House\\(AC loads)}, i/2.6/{Inverter\\\SI{230}{V} / \SI{50}{Hz}},
+                        b/6.2/{Battery\\LiFePO$_4$}, k/9.6/{Chopper +\\dump resistor}}
+    \node[blk] (\n) at (\x,-3) {\t};
+  \draw[arr] (2.6,-1.4) -- (i.north);
+  \draw[arr] (i) -- (h);
+  \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]},draw=green!50!black,thick] (6.2,-1.4) -- (b.north)
+     node[midway,right,font=\scriptsize,text=green!40!black] {surplus / supply};
+  \draw[arr,draw=amber,dashed] (9.6,-1.4) -- (k.north) node[midway,right,font=\scriptsize,text=amber] {battery full};
+\end{tikzpicture}
+\caption{Chosen architecture and direction of the energy flows.}\label{fig:archi}
+\end{figure}
+
+\paragraph{Energy flows.}
+\begin{itemize}
+  \item The DC-DC converter sends the turbine output to the \textbf{DC bus}, which feeds
+        the inverter and therefore the house directly.
+  \item The \textbf{battery}, connected to the bus, stores only the surplus. It supplies
+        the difference when production is lower than consumption, and it covers short
+        power peaks.
+  \item When the battery is full, the remaining surplus is burnt in the \textbf{dump load}.
+\end{itemize}
+
+\paragraph{Why this architecture.} The battery fixes the bus voltage and absorbs the
+constant mismatch between an irregular production and the consumption. The turbine can
+then run at its optimum point (MPPT) regardless of the instantaneous demand, and the
+inverter sees a stable voltage. Energy used while it is being produced does not go
+through the battery, so it avoids the battery losses.
+
+\subsection{Efficiency of each stage}
+
+The efficiency of a chain is the product of the stage efficiencies,
+$\eta_\text{chain} = \prod_i \eta_i$. It is used to work back from the energy needed in
+the house to the energy the turbine must produce.
+
+\begin{table}[H]\centering
+\caption{Efficiency assumed for each stage.}\label{tab:eta}
+\begin{tabular}{lc}
+\toprule
+Stage & Efficiency\\
+\midrule
+Rotor (power coefficient $C_p$) & 0.40\\
+Generator  & 0.92\\
+Rectifier  & 0.97\\
+DC-DC converter & 0.97\\
+Battery    & 0.95\\
+Inverter   & 0.94\\
+\midrule
+Downstream of the generator & $0.97\times0.97\times0.95\times0.94 \approx 0.84$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Applying the battery efficiency to all the energy is conservative, since only the stored
+part goes through the battery. Throughout the project, energies are compared at the
+\textbf{generator terminals}.
+
+% =====================================================================
+\section{Turbine design}
+% =====================================================================
+\subsection{Key quantities}
+
+The power captured by the rotor links its size to its output:
+\begin{equation}
+  P = \tfrac12\,\rho\,A\,v^3\,C_p
+\end{equation}
+with $A$ the swept area (m$^2$), $v$ the wind speed (m/s) and $C_p$ the power coefficient.
+The Betz limit bounds the aerodynamic efficiency at $C_{p,\max} = 16/27 \approx 0.593$.
+The design uses $C_p = 0.40$, a typical value for a small three-bladed turbine.
+
+The tip-speed ratio sets the rotation speed:
+\begin{equation}
+  \lambda = \frac{\Omega R}{v}
+\end{equation}
+with $\Omega$ the rotor speed (rad/s) and $R$ the rotor radius (m). $C_p$ peaks at
+$\lambda_\text{opt} = 6$.
+
+\fig{fig_cp_lambda.pdf}{0.72}{Power coefficient against tip-speed ratio (typical curve
+centred on $\lambda = 6$ and $C_p = 0.40$).}{fig:cp}
+
+\subsection{Turbine type}
+
+The turbine is a \textbf{horizontal-axis, three-bladed, upwind} machine. Compared with
+vertical-axis turbines (Savonius, Darrieus), it has a higher power coefficient and a
+rotation speed that suits a direct-drive generator. Three blades give the best balance
+between efficiency, smooth running (less vibration than a two-bladed rotor) and cost. The
+team pre-sized the turbine (diameter, tip-speed ratio, torque) and checked the numbers
+against datasheets of commercial turbines of about \SI{3}{kW}.
+
+\subsection{Rated speed and power limitation}
+
+The turbine reaches its rated power of \SI{3}{kW} at $v_n = \SI{11}{m/s}$. A lower rated
+speed would reach full power more often but would need a larger rotor (\SI{4.2}{m}
+instead of \SI{3.6}{m} for \SI{10}{m/s}).
+
+Above \SI{11}{m/s}, \textbf{furling} limits the power to \SI{3}{kW}: the thrust swings the
+rotor out of the wind. The mechanism is passive and needs no electronics, which suits an
+isolated site, and it is the usual solution on small turbines. The electrical control
+completes this limitation, and the turbine stops above \SI{25}{m/s}.
+
+\fig{fig_power_curve.pdf}{0.72}{Turbine power curve.}{fig:pcurve}
+
+% =====================================================================
+\section{Generator selection}
+% =====================================================================
+\subsection{Criteria and comparison}
+
+On an isolated site the generator must need little maintenance, run without a grid and
+stay efficient at low, variable speed (the rotor turns between 95 and \SI{350}{rpm}).
+
+\begin{table}[H]\centering
+\caption{Generator options considered.}\label{tab:gen}
+\begin{tabularx}{\textwidth}{lcY}
+\toprule
+Option & Efficiency & Verdict\\
+\midrule
+Direct-drive radial PMSG       & 0.92 & \textbf{Chosen}: no gearbox, no excitation\\
+PMSG with gearbox              & $\approx$ 0.85 & Rejected: oil, noise, maintenance\\
+Self-excited squirrel-cage induction & $\approx$ 0.82 & Rejected: unstable voltage, capacitors\\
+Doubly-fed induction machine   & -- & Rejected: needs a grid\\
+Wound-rotor synchronous        & $\approx$ 0.88 & Rejected: excitation and slip rings\\
+DC machine                     & -- & Rejected: commutator and brushes\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Why not a DC or an induction machine}
+
+\paragraph{DC machine.} The commutator and brushes wear by friction, which rules out a
+low-maintenance design. The PMSG has its armature on the stator, with no sliding contact.
+A permanent-magnet field acts like a constant separate excitation: the EMF stays
+proportional to speed ($E = K\Omega$) and the torque to current ($T_{em} = KI$). The
+overall efficiency $\eta = P_u/(P_a + P_{ex})$ is also better, because $P_{ex} = 0$.
+
+\paragraph{Induction machine.} At no load an induction machine has a very low power
+factor ($0.05 \le \cos\varphi_0 \le 0.2$). Without a grid it needs capacitors to magnetise
+and its voltage becomes unstable. It generates only above synchronous speed, and its rated
+speed is high, so it would need a gearbox. Its rotor copper losses $P_{jr} = g\,P_{tr}$ do
+not exist in a PMSG, which runs at synchronous speed.
+
+\subsection{Chosen machine}
+
+\begin{itemize}
+  \item \textbf{Radial flux, outer rotor}: the rotor carries the magnets and can be bolted
+        to the turbine hub.
+  \item \textbf{16 surface-mounted NdFeB N42SH magnets}: high flux density for a low mass;
+        the SH grade withstands up to \SI{150}{\celsius}.
+  \item \textbf{16 poles}: a direct-drive machine turns slowly, so it needs many poles to
+        reach a usable frequency, $f = p\,n/60$ (\SI{46.7}{Hz} at \SI{350}{rpm} with $p = 8$).
+  \item \textbf{24 slots}: the 24-slot/16-pole combination allows a concentrated three-phase
+        winding with low cogging torque, which helps the turbine start in light wind.
+  \item \textbf{Star connection}: a concentrated winding produces an EMF with third
+        harmonics. In delta, they would drive a current around the closed loop of the
+        windings and add losses; in star with an isolated neutral, that current cannot flow.
+        Star also gives a line voltage $\sqrt3$ times the phase voltage.
+  \item \textbf{Class F insulation} (\SI{155}{\celsius}): the winding is estimated at
+        \SI{120}{\celsius}, leaving a \SI{35}{\celsius} margin.
+\end{itemize}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[scale=0.95]
+  % rotor yoke and magnets
+  \fill[gray!35] (0,0) circle (2.55);
+  \foreach \i in {0,...,15} {
+    \pgfmathsetmacro{\a}{\i*22.5}
+    \pgfmathparse{mod(\i,2)==0 ? "red!55" : "blue!45"}\edef\col{\pgfmathresult}
+    \fill[\col] (\a+1.2:2.05) arc (\a+1.2:\a+21.3:2.05) -- (\a+21.3:2.35) arc (\a+21.3:\a+1.2:2.35) -- cycle;
+  }
+  \fill[white] (0,0) circle (2.05);
+  % stator with 24 teeth
+  \fill[gray!55] (0,0) circle (1.6);
+  \foreach \i in {0,...,23} {
+    \pgfmathsetmacro{\a}{\i*15}
+    \fill[gray!55] (\a-4:1.55) -- (\a-4:1.97) -- (\a+4:1.97) -- (\a+4:1.55) -- cycle;
+    \pgfmathparse{mod(\i,3)==0 ? "green!50!black" : (mod(\i,3)==1 ? "orange" : "violet")}\edef\col{\pgfmathresult}
+    \fill[\col] (\a+5:1.62) -- (\a+5:1.9) -- (\a+10:1.9) -- (\a+10:1.62) -- cycle;
+  }
+  \fill[white] (0,0) circle (0.95);
+  \fill[gray!70] (0,0) circle (0.25);
+  \node[font=\small,align=center] at (0,0.55) {fixed\\stator};
+  % labels
+  \foreach \ang/\r/\y/\txt in {40/2.45/2.1/{rotor yoke},
+                               25/2.2/1.3/{NdFeB magnets (16)},
+                               10/2.0/0.5/{air gap \SI{1.5}{mm}},
+                               -5/1.8/-0.3/{stator teeth (24)},
+                               -20/1.75/-1.1/{three-phase winding (a, b, c)},
+                               -60/0.2/-1.9/{fixed shaft}}
+    \draw[-{Stealth[length=1.5mm]}] (3.4,\y) -- (\ang:\r);
+  \foreach \y/\txt in {2.1/{rotor yoke},1.3/{NdFeB magnets (16)},0.5/{air gap \SI{1.5}{mm}},
+                       -0.3/{stator teeth (24)},-1.1/{three-phase winding (a, b, c)},-1.9/{fixed shaft}}
+    \node[right,font=\small] at (3.4,\y) {\txt};
+\end{tikzpicture}
+\caption{Cross-section of the PMSG: outer rotor with 16 magnets, stator with 24 slots.}\label{fig:pmsg}
+\end{figure}
+
+% =====================================================================
+\section{Power electronics}
+% =====================================================================
+The generator voltage and frequency change with the wind. The power electronics turns them
+into a steady \SI{51.2}{V} DC voltage, set by the battery.
+
+\begin{figure}[H]\centering
+\begin{circuitikz}[scale=0.82,transform shape]
+  % three-phase diode bridge
+  \foreach \x/\ph in {0/a,1.4/b,2.8/c} {
+    \draw (\x+1.5,0) to[D] (\x+1.5,2) ; \draw (\x+1.5,-2) to[D] (\x+1.5,0);
+  }
+  \draw (1.5,2) -- (4.3,2); \draw (1.5,-2) -- (4.3,-2);
+  \draw (0,0.0) node[left]{$a$} -- (1.5,0);
+  \draw (0,-0.4) node[left]{$b$} -- (2.9,-0.4) -- (2.9,0);
+  \draw (0,-0.8) node[left]{$c$} -- (4.3,-0.8) -- (4.3,0);
+  \draw (4.3,2) -- (5.6,2) to[C,l=$C_e$] (5.6,-2) -- (4.3,-2);
+  % buck-boost, one phase
+  \draw (5.6,2) -- (7,2) to[cspst,l=$S_1$] (7,0) to[cspst,l=$S_2$] (7,-2) -- (5.6,-2);
+  \draw (7,0) to[L,l=$L$] (10,0);
+  \draw (10,2) to[cspst,l_=$S_3$] (10,0) to[cspst,l_=$S_4$] (10,-2) -- (7,-2);
+  \draw (10,2) -- (11.6,2) to[C,l=$C_s$] (11.6,-2) -- (10,-2);
+  \draw (11.6,2) -- (12.6,2) node[right]{$+$ bus}; \draw (11.6,-2) -- (12.6,-2) node[right]{$-$};
+  \node[font=\small] at (2.9,-2.8) {diode bridge};
+  \node[font=\small] at (8.5,-2.8) {buck-boost (one of the two phases)};
+\end{circuitikz}
+\caption{Three-phase diode bridge and four-switch buck-boost DC-DC converter.}\label{fig:conv}
+\end{figure}
+
+\subsection{Rectifier}
+
+A \textbf{three-phase diode bridge} is used. Energy only flows from the generator to the
+bus: a machine that works only as a generator, in one direction of rotation, does not need
+a reversible converter. The diode bridge is simple, robust, needs no control and is cheap.
+Power control is left to the DC-DC converter.
+
+\subsection{DC-DC converter}
+
+The rectified voltage ranges from \SI{30}{V} (light wind) to \SI{100}{V} (rated wind),
+on both sides of the \SI{51.2}{V} bus. The converter must therefore step the voltage both
+down and up. The chosen topology is a \textbf{non-inverting four-switch buck-boost} with
+\textbf{two interleaved phases} at \SI{20}{kHz}. Interleaving shares the current between
+two legs and reduces the ripple on the bus.
+
+\subsection{Bus voltage: 48 V}
+
+A \SI{48}{V} bus (\SI{51.2}{V} nominal battery) is preferred to a \SI{96}{V} bus. It stays
+below \SI{60}{V} DC, which is safer for non-specialists, and \SI{48}{V} equipment
+(inverters, BMS, protection devices) is widely available. The price is higher currents
+(\SI{66}{A} continuous on the inverter side) and thicker cables.
+
+\subsection{MPPT control}
+
+To extract the most energy, the rotor must run at $\lambda = 6$ whatever the wind. The
+control imposes a generator torque that depends on rotor speed only, so no anemometer is
+needed:
+\begin{equation}
+  T^* = k_\text{opt}\,\Omega^2, \qquad
+  k_\text{opt} = \tfrac12\,\rho\,\pi R^5\,\frac{C_p}{\lambda_\text{opt}^3}
+\end{equation}
+The generator torque is proportional to its current ($T_{em} = KI$), so imposing $T^*$ means
+setting the current drawn from the generator, which is what the DC-DC converter does. The
+rotor response follows $J\,\mathrm{d}\Omega/\mathrm{d}t = T_\text{wind} - T_{em} - f\Omega$.
+
+\fig{fig_mppt.pdf}{0.72}{Mechanical power against rotor speed, and the MPPT operating
+locus.}{fig:mppt}
+
+\begin{table}[H]\centering
+\caption{Control operating zones.}\label{tab:zones}
+\begin{tabularx}{\textwidth}{llY}
+\toprule
+Zone & Condition & Action\\
+\midrule
+Start-up   & $n < \SI{95}{rpm}$ & Rotor free-wheeling (connect at 95, disconnect at \SI{70}{rpm})\\
+MPPT       & 95 to \SI{350}{rpm} & Optimal torque $T^* = k_\text{opt}\Omega^2$\\
+Limitation & $n > \SI{350}{rpm}$ & Current limited to \SI{34}{A}; turbine furls\\
+Overspeed  & $n > \SI{450}{rpm}$ & Phases short-circuited and mechanical brake\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Storage and inverter}
+% =====================================================================
+\subsection{Battery}
+
+A LiFePO$_4$ battery is used rather than lead-acid. It accepts a deeper discharge (80\,\%
+against 50\,\%), so a smaller battery gives the same usable energy. It is about four times
+lighter, more efficient and lasts much longer. It is also the most thermally stable lithium
+chemistry.
+
+The battery sits on the DC bus: it stores surplus production and returns energy when the
+wind drops. A BMS monitors and balances each cell, estimates the state of charge (SOC) and
+opens a contactor on a fault.
+
+\subsection{Inverter}
+
+The inverter has two stages:
+\begin{itemize}
+  \item \textbf{Stage 1}: a full-bridge MOSFET chopper, a high-frequency transformer and a
+        rectifier. It raises the bus voltage (\SI{51}{V}) to about \SI{400}{V} DC and
+        isolates the battery from the house.
+  \item \textbf{Stage 2}: an IGBT H-bridge with PWM at \SI{20}{kHz}, followed by an LC filter
+        that removes the switching harmonics. The output is a \SI{230}{V}, \SI{50}{Hz} sine
+        wave with a THD below 5\,\%.
+\end{itemize}
+This avoids a heavy, bulky \SI{50}{Hz} transformer. The \SI{3}{kW} continuous rating covers
+the \SI{2.5}{kW} peak, and the \SI{6}{kVA} overload for \SI{5}{s} covers induction motor
+starts.
+
+\begin{figure}[H]\centering
+\begin{circuitikz}[scale=0.82,transform shape]
+  \draw (0,2) node[left]{$+$ bus \SI{51.2}{V}} -- (1,2);
+  \draw (0,-2) node[left]{$-$} -- (1,-2);
+  \draw[navy,thick,rounded corners] (1,-2.4) rectangle (4.6,2.4);
+  \node[align=center,font=\small] at (2.8,0) {Stage 1\\full-bridge chopper\\(MOSFET, \SI{50}{kHz})\\+ HF transformer 1\,:\,9\\+ rectifier\\\SI{51}{V} $\to$ \SI{400}{V}};
+  \draw (4.6,2) -- (6,2) to[C,l_=$C_{HV}$] (6,-2) -- (4.6,-2);
+  \draw (6,2) -- (7.3,2) to[cspst,l=$T_1$] (7.3,0) to[cspst,l=$T_2$] (7.3,-2) -- (6,-2);
+  \draw (7.3,2) -- (13.6,2) to[cspst,l_=$T_3$] (13.6,0) to[cspst,l_=$T_4$] (13.6,-2) -- (7.3,-2);
+  \draw (7.3,0) to[L,l=$L_f$] (9.6,0) -- (11.4,0);
+  \draw (9.6,0) to[C,l=$C_f$] (9.6,-1.2);
+  \draw (11.4,0) to[R] (11.4,-1.2); \node[font=\scriptsize,align=center] at (11.4,-1.65) {house\\\SI{230}{V}, \SI{50}{Hz}};
+  \draw (9.6,-1.2) -- (12.4,-1.2) -- (12.4,0) -- (13.6,0);
+  \node[font=\small] at (9.8,-2.9) {Stage 2: H-bridge (IGBT, PWM \SI{20}{kHz}) and LC filter};
+\end{circuitikz}
+\caption{Two-stage inverter topology.}\label{fig:inverter}
+\end{figure}
+
+% =====================================================================
+\section{Dump load and energy management}
+% =====================================================================
+\subsection{Dump load}
+
+When the battery is full and the wind keeps blowing, the energy produced has nowhere to go.
+Disconnecting the generator would remove the braking torque and the rotor would run away,
+just as a DC motor runs away when its field is lost. Without a reversible converter, the
+surplus has to be burnt as heat, and that is the job of the dump load.
+
+\paragraph{Choice.} A power resistor immersed in a water tank (backup water heater),
+driven by a PWM chopper. The surplus energy ends up as hot water. The chopper adjusts the
+dissipated power continuously and holds the bus at its end-of-charge voltage. An on/off
+relay would cause voltage swings and large current surges.
+
+\subsection{Priority-based load shedding}
+
+As the state of charge falls, loads are shed in reverse order of importance so that the
+essential ones stay on as long as possible.
+
+\begin{table}[H]\centering
+\caption{Load shedding priorities.}\label{tab:priorities}
+\begin{tabularx}{\textwidth}{lYcl}
+\toprule
+Priority & Loads & kWh/day & Shed at\\
+\midrule
+P1 essential  & Fridge, lighting, water pump      & 2.35 & SOC $\le$ 20\,\% (inverter off)\\
+P2 comfort    & Computer, TV, misc.               & 1.50 & SOC $\le$ 25\,\%\\
+P3 deferrable & Washing machine, small appliances & 0.80 & SOC $\le$ 30\,\%\\
+P4            & Air conditioning                  & 3.60 & SOC $\le$ 35\,\%\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Air conditioning goes first: it uses the most energy and is the least essential.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=4mm and 9mm,font=\small]
+  \node[blk] (m) {Measure SOC, $V_{bus}$ and rotor speed};
+  \node[dec,below=of m] (d0) {Battery full\\($V_{bus}\ge\SI{56}{V}$)?};
+  \node[blk,right=of d0] (a0) {Dump load: chopper\\holds $V_{bus}$ at \SI{56}{V}};
+  \node[dec,below=of d0] (d1) {SOC $\le$ 20\,\%?};
+  \node[blk,right=of d1] (a1) {Inverter off\\(battery protection)};
+  \node[dec,below=of d1] (d2) {SOC $\le$ 25\,\%?};
+  \node[blk,right=of d2] (a2) {Shed P2, P3, P4\\(only P1 supplied)};
+  \node[dec,below=of d2] (d3) {SOC $\le$ 30\,\%?};
+  \node[blk,right=of d3] (a3) {Shed P3 and P4};
+  \node[dec,below=of d3] (d4) {SOC $\le$ 35\,\%?};
+  \node[blk,right=of d4] (a4) {Shed P4\\(air conditioning)};
+  \node[blk,below=of d4] (n) {Normal operation: all loads supplied,\\reconnection with 5\,\% hysteresis};
+  \foreach \u/\v in {m/d0,d0/d1,d1/d2,d2/d3,d3/d4,d4/n} \draw[arr] (\u)--(\v);
+  \foreach \u/\v in {d0/a0,d1/a1,d2/a2,d3/a3,d4/a4} \draw[arr] (\u)--node[above,font=\scriptsize]{yes}(\v);
+  \foreach \u in {d0,d1,d2,d3,d4} \node[font=\scriptsize,anchor=west] at ($(\u.south)+(0.05,-0.12)$) {no};
+  \draw[arr] (n.west) -- ++(-1.6,0) |- node[pos=0.25,left,font=\scriptsize]{loop} (m.west);
+\end{tikzpicture}
+\caption{Energy management flowchart.}\label{fig:ems}
+\end{figure}
+
+% =====================================================================
+\section{Protection}
+% =====================================================================
+Three independent means can each stop the turbine on their own: furling, a mechanical
+brake, and an electrical brake that short-circuits the phases.
+
+\begin{table}[H]\centering
+\caption{Risks and protection.}\label{tab:protect}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Risk & Protection\\
+\midrule
+High wind            & Furling, then shutdown above \SI{25}{m/s}\\
+Loss of control      & Phases short-circuited by a normally-closed contactor\\
+Bus overvoltage      & Dump load, then DC-DC shutdown\\
+Overcurrent          & Battery fuse (short circuit), DC and AC circuit breakers\\
+Insulation fault     & \SI{30}{mA} residual-current device\\
+Generator overheating & Temperature sensor, shutdown at \SI{140}{\celsius}\\
+Battery out of range & BMS: contactor opens and inverter stops at 20\,\% SOC\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Design summary}
+% =====================================================================
+\begin{table}[H]\centering
+\caption{Summary of the design choices.}\label{tab:summary}
+\begin{tabularx}{\textwidth}{lYY}
+\toprule
+Item & Choice & Main reason\\
+\midrule
+Turbine   & Horizontal axis, three blades, \SI{3}{kW} at \SI{11}{m/s}, furling & Best $C_p$; passive limitation\\
+Generator & Radial PMSG, outer rotor, 16 poles / 24 slots, star, class F & No gearbox, no excitation, no brushes\\
+Rectifier & Three-phase diode bridge & One-way power flow, simplicity\\
+DC-DC     & Four-switch buck-boost, 2 phases, \SI{20}{kHz} & Input voltage on both sides of the bus\\
+Control   & MPPT by optimal torque & No anemometer, $\lambda = 6$ held\\
+Bus and storage & \SI{48}{V} bus; LiFePO$_4$ battery on the bus & Safety, lifetime, mass\\
+Inverter  & Two stages: isolated HF chopper and H-bridge with LC filter & Voltage quality, isolation, \SI{6}{kVA} overload\\
+Surplus   & Immersed resistor driven by a PWM chopper & No runaway; hot water recovered\\
+Safety    & Three independent brakes & Redundancy in storms\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}

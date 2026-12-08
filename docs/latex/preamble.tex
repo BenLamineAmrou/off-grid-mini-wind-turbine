@@ -1,0 +1,67 @@
+% Shared preamble for the three reports (pdfLaTeX)
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{mathptmx}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,array,multirow}
+\usepackage{amsmath}
+\usepackage[per-mode=symbol,group-minimum-digits=4]{siunitx}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage[european,straightvoltages]{circuitikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{images/}}
+\definecolor{navy}{HTML}{1F4E79}
+\definecolor{amber}{HTML}{D9731A}
+
+\titleformat{\section}{\Large\bfseries\color{navy}}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries\color{navy}}{\thesubsection}{0.6em}{}
+\captionsetup{font=small,labelfont=sc,labelsep=endash}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{3pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\itshape Off-grid small wind turbine -- Metline}
+\fancyhead[R]{\small\itshape\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Title block: \reporttitle{Part 1 -- Design}
+\newcommand{\reporttitle}[1]{%
+  \thispagestyle{empty}
+  \begin{center}
+    {\color{navy}\rule{\textwidth}{0.8pt}}\\[1.2em]
+    {\LARGE\bfseries\color{navy} Off-grid small wind turbine}\\[0.5em]
+    {\large Stand-alone wind power system for a house in Metline, Tunisia}\\[1.2em]
+    {\Large\scshape #1}\\[1em]
+    {\color{navy}\rule{\textwidth}{0.8pt}}
+  \end{center}
+  \vspace{0.5em}
+}
+
+% Figure helper: \fig{file}{width}{caption}{label}
+\newcommand{\fig}[4]{%
+  \begin{figure}[H]\centering
+    \includegraphics[width=#2\textwidth]{#1}
+    \caption{#3}\label{#4}
+  \end{figure}}
+
+% Tikz styles shared by the block diagrams
+\tikzset{
+  blk/.style={draw=navy,rounded corners=2pt,align=center,font=\small,
+              minimum height=8mm,minimum width=20mm,inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]},draw=navy,thick},
+  dec/.style={draw=navy,diamond,aspect=2.2,align=center,font=\small,inner sep=1pt},
+}
