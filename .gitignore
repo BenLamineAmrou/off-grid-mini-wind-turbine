@@ -1,0 +1,26 @@
+# MATLAB / Octave
+*.asv
+*.m~
+octave-workspace
+
+# PSIM output files
+*.smv
+*.smv2
+*.txt.bak
+
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+docs/latex/*.pdf
+
+# Python
+__pycache__/
+
+# OS
+.DS_Store
+Thumbs.db
